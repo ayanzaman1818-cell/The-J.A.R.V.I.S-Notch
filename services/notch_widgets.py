@@ -1001,7 +1001,7 @@ def build_notch_extra_widgets(make_squircle_fn: Callable[..., Any]) -> dict[str,
             super().__init__(parent)
             self._condition = "clear_day"
             self._label = ""
-            self.setFixedSize(46, 20)
+            self.setFixedSize(56, 22)
             self.hide()
 
         def set_weather(self, ok: bool, condition: str, label: str) -> None:
@@ -1010,9 +1010,9 @@ def build_notch_extra_widgets(make_squircle_fn: Callable[..., Any]) -> dict[str,
                 return
             self._condition = condition or "clear_day"
             self._label = label
-            f = _ui_font(9.0, QFont.Weight.Bold)
-            w = max(46, int(math.ceil(18.0 + QFontMetricsF(f).horizontalAdvance(self._label) + 4.0)))
-            self.setFixedSize(w, 20)
+            f = _ui_font(9.5, QFont.Weight.Bold)
+            w = max(56, int(math.ceil(25.0 + QFontMetricsF(f).horizontalAdvance(self._label) + 9.0)))
+            self.setFixedSize(w, 22)
             self.show()
             self.update()
 
@@ -1021,27 +1021,40 @@ def build_notch_extra_widgets(make_squircle_fn: Callable[..., Any]) -> dict[str,
                 return
             p = QPainter(self)
             p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            w = float(self.width())
             h = float(self.height())
             cy = h / 2.0
-            ix = 9.0
-
             cond = self._condition
+
+            # Sleek condition-tinted translucent Apple pill container
+            pill_bg = {
+                "clear_day": QColor(251, 191, 36, 30),
+                "clear_night": QColor(147, 197, 253, 30),
+                "rain": QColor(56, 189, 248, 30),
+                "storm": QColor(250, 204, 21, 28),
+                "snow": QColor(224, 242, 254, 28),
+            }.get(cond, QColor(255, 255, 255, 22))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(pill_bg)
+            p.drawRoundedRect(QRectF(0.0, 0.0, w, h), h / 2.0, h / 2.0)
+
+            ix = 13.5
             if cond == "clear_day":
                 c = QColor("#fbbf24")
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(c)
-                p.drawEllipse(QPointF(ix, cy), 3.3, 3.3)
+                p.drawEllipse(QPointF(ix, cy), 3.1, 3.1)
                 p.setPen(QPen(c, 1.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 for k in range(8):
                     a = k * (math.pi / 4.0)
-                    p.drawLine(QPointF(ix + math.cos(a) * 4.7, cy + math.sin(a) * 4.7), QPointF(ix + math.cos(a) * 6.2, cy + math.sin(a) * 6.2))
+                    p.drawLine(QPointF(ix + math.cos(a) * 4.5, cy + math.sin(a) * 4.5), QPointF(ix + math.cos(a) * 6.0, cy + math.sin(a) * 6.0))
             elif cond == "clear_night":
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor("#93c5fd"))
                 moon = QPainterPath()
-                moon.addEllipse(QPointF(ix, cy), 4.8, 4.8)
+                moon.addEllipse(QPointF(ix, cy), 4.6, 4.6)
                 cut = QPainterPath()
-                cut.addEllipse(QPointF(ix + 2.4, cy - 1.5), 4.1, 4.1)
+                cut.addEllipse(QPointF(ix + 2.3, cy - 1.4), 3.9, 3.9)
                 p.drawPath(moon.subtracted(cut))
             else:
                 # Cloud silhouette
@@ -1065,9 +1078,14 @@ def build_notch_extra_widgets(make_squircle_fn: Callable[..., Any]) -> dict[str,
                     p.drawLine(QPointF(ix - 1.2, cy + 5.0), QPointF(ix + 1.0, cy + 5.0))
                     p.drawLine(QPointF(ix + 1.0, cy + 5.0), QPointF(ix - 0.6, cy + 7.4))
 
-            p.setPen(QColor("#cbd5e1"))
-            p.setFont(_ui_font(9.0, QFont.Weight.Bold))
-            p.drawText(QRectF(18.0, 0.0, self.width() - 18.0, h), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._label)
+            txt_col = {
+                "clear_day": QColor("#fde68a"),
+                "clear_night": QColor("#dbeafe"),
+                "rain": QColor("#bae6fd"),
+            }.get(cond, QColor("#e2e8f0"))
+            p.setPen(txt_col)
+            p.setFont(_ui_font(9.5, QFont.Weight.Bold))
+            p.drawText(QRectF(23.0, 0.0, w - 31.0, h), Qt.AlignmentFlag.AlignCenter, self._label)
 
     # ------------------------------------------------------------------
     # 3. Draggable File Shelf Chip & Drop Boxes

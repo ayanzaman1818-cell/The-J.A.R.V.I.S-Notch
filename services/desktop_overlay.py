@@ -4889,8 +4889,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 "color: #ffffff; font-size: 14px; font-weight: 800; letter-spacing: 0.3px; background: transparent;"
             )
             top_cal_row.addWidget(self._dash_month_lbl, stretch=1, alignment=Qt.AlignmentFlag.AlignVCenter)
-            top_cal_row.addWidget(self._weather_badge, alignment=Qt.AlignmentFlag.AlignVCenter)
-            top_cal_row.addWidget(self._dash_clock_lbl, stretch=2, alignment=Qt.AlignmentFlag.AlignVCenter)
+            top_cal_row.addWidget(self._weather_badge, alignment=Qt.AlignmentFlag.AlignCenter)
+            top_cal_row.addWidget(self._dash_clock_lbl, stretch=1, alignment=Qt.AlignmentFlag.AlignVCenter)
             cal_col.addLayout(top_cal_row)
 
             # 7-day calendar strip (M T W T F S S)
@@ -4948,15 +4948,17 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             ev_row = QHBoxLayout()
             ev_row.setSpacing(5)
             ev_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ev_row.addStretch(1)
             ev_row.addWidget(_CustomMiniIcon("calendar", "#93c5fd", 12))
             self._dash_event_pill = QLabel("No urgent events today")
             self._dash_event_pill.setMinimumWidth(0)
-            self._dash_event_pill.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            self._dash_event_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._dash_event_pill.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+            self._dash_event_pill.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             self._dash_event_pill.setStyleSheet(
                 "color: #93c5fd; font-size: 10px; font-weight: 700; background: transparent;"
             )
-            ev_row.addWidget(self._dash_event_pill, stretch=1)
+            ev_row.addWidget(self._dash_event_pill)
+            ev_row.addStretch(1)
             cal_col.addLayout(ev_row)
             row.addLayout(cal_col, stretch=1)
 
