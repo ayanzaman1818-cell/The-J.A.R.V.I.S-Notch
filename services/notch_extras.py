@@ -21,54 +21,25 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 log = logging.getLogger("jarvis.notch_extras")
 
 
 # ---------------------------------------------------------------------------
-# 1. Battery & Charging Status (Win32 GetSystemPowerStatus — < 0.1ms)
+# Win32 ABI Structures & Private WinDLL Registry (64-bit safe, isolated)
 # ---------------------------------------------------------------------------
 
 class _SYSTEM_POWER_STATUS(ctypes.Structure):
     _fields_ = [
-        ("ACLineStatus", ctypes.c_byte),
-        ("BatteryFlag", ctypes.c_byte),
-        ("BatteryLifePercent", ctypes.c_byte),
-        ("SystemStatusFlag", ctypes.c_byte),
+        ("ACLineStatus", wt.BYTE),
+        ("BatteryFlag", wt.BYTE),
+        ("BatteryLifePercent", wt.BYTE),
+        ("SystemStatusFlag", wt.BYTE),
         ("BatteryLifeTime", wt.DWORD),
         ("BatteryFullLifeTime", wt.DWORD),
     ]
 
-
-def get_battery_status() -> dict[str, Any]:
-    """Read Windows battery level & charging state in <0.1ms via Win32 GetSystemPowerStatus."""
-    if os.name != "nt":
-        return {"present": False, "percent": 100, "charging": False, "ac_online": True, "secs_left": -1}
-    try:
-        sps = _SYSTEM_POWER_STATUS()
-        if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(sps)):
-            # BatteryFlag 128 = no system battery (desktop PC)
-            no_batt = bool(sps.BatteryFlag & 128) or (sps.BatteryLifePercent == 255)
-            ac_online = sps.ACLineStatus == 1
-            charging = bool(sps.BatteryFlag & 8) or (ac_online and not no_batt and sps.BatteryLifePercent < 100)
-            pct = 100 if no_batt else max(0, min(100, int(sps.BatteryLifePercent)))
-            secs = -1 if sps.BatteryLifeTime == 0xFFFFFFFF else int(sps.BatteryLifeTime)
-            return {
-                "present": not no_batt,
-                "percent": pct,
-                "charging": charging,
-                "ac_online": ac_online,
-                "secs_left": secs,
-            }
-    except Exception:
-        pass
-    return {"present": False, "percent": 100, "charging": False, "ac_online": True, "secs_left": -1}
-
-
-# ---------------------------------------------------------------------------
-# 2. Live Mic & Camera Privacy Indicators (Hardware CoreAudio + Win32 FrameServer + ConsentStore)
-# ---------------------------------------------------------------------------
 
 class _GUID(ctypes.Structure):
     _fields_ = [
@@ -100,14 +71,239 @@ class _SERVICE_STATUS_PROCESS(ctypes.Structure):
     ]
 
 
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wt.DWORD),
+        ("rcMonitor", wt.RECT),
+        ("rcWork", wt.RECT),
+        ("dwFlags", wt.DWORD),
+    ]
+
+
+class _MIB_IF_ROW2(ctypes.Structure):
+    _fields_ = [
+        ("InterfaceLuid", ctypes.c_uint64),
+        ("InterfaceIndex", wt.ULONG),
+        ("InterfaceGuid", ctypes.c_ubyte * 16),
+        ("Alias", ctypes.c_wchar * 257),
+        ("Description", ctypes.c_wchar * 257),
+        ("PhysicalAddressLength", wt.ULONG),
+        ("PhysicalAddress", ctypes.c_ubyte * 32),
+        ("PermanentPhysicalAddress", ctypes.c_ubyte * 32),
+        ("Mtu", wt.ULONG),
+        ("Type", wt.ULONG),
+        ("TunnelType", ctypes.c_int),
+        ("MediaType", ctypes.c_int),
+        ("PhysicalMediaType", ctypes.c_int),
+        ("AccessType", ctypes.c_int),
+        ("DirectionType", ctypes.c_int),
+        ("InterfaceAndOperStatusFlags", ctypes.c_ubyte),
+        ("OperStatus", ctypes.c_int),
+        ("AdminStatus", ctypes.c_int),
+        ("MediaConnectState", ctypes.c_int),
+        ("NetworkGuid", ctypes.c_ubyte * 16),
+        ("ConnectionType", ctypes.c_int),
+        ("TransmitLinkSpeed", ctypes.c_uint64),
+        ("ReceiveLinkSpeed", ctypes.c_uint64),
+        ("InOctets", ctypes.c_uint64),
+        ("InUcastPkts", ctypes.c_uint64),
+        ("InNUcastPkts", ctypes.c_uint64),
+        ("InDiscards", ctypes.c_uint64),
+        ("InErrors", ctypes.c_uint64),
+        ("InUnknownProtos", ctypes.c_uint64),
+        ("InUcastOctets", ctypes.c_uint64),
+        ("InMulticastOctets", ctypes.c_uint64),
+        ("InBroadcastOctets", ctypes.c_uint64),
+        ("OutOctets", ctypes.c_uint64),
+        ("OutUcastPkts", ctypes.c_uint64),
+        ("OutNUcastPkts", ctypes.c_uint64),
+        ("OutDiscards", ctypes.c_uint64),
+        ("OutErrors", ctypes.c_uint64),
+        ("OutUcastOctets", ctypes.c_uint64),
+        ("OutMulticastOctets", ctypes.c_uint64),
+        ("OutBroadcastOctets", ctypes.c_uint64),
+        ("OutQLen", ctypes.c_uint64),
+    ]
+
+
+class _MIB_IF_TABLE2(ctypes.Structure):
+    _fields_ = [
+        ("NumEntries", wt.ULONG),
+        ("Table", _MIB_IF_ROW2 * 1),
+    ]
+
+
+_ENUM_WINDOWS_PROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+
+class _Win32Registry:
+    """Private module-level WinDLL handles with explicit 64-bit .argtypes/.restype.
+
+    Never mutates global ctypes.windll.* so external callers remain isolated.
+    """
+
+    def __init__(self) -> None:
+        self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+        self.advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        self.ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
+        self.shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.wininet = ctypes.WinDLL("wininet", use_last_error=True)
+        self.iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
+
+        # kernel32
+        self.kernel32.GetSystemPowerStatus.argtypes = [ctypes.POINTER(_SYSTEM_POWER_STATUS)]
+        self.kernel32.GetSystemPowerStatus.restype = wt.BOOL
+
+        # ole32
+        self.ole32.CoInitialize.argtypes = [ctypes.c_void_p]
+        self.ole32.CoInitialize.restype = ctypes.HRESULT
+        self.ole32.CoCreateInstance.argtypes = [
+            ctypes.POINTER(_GUID),
+            ctypes.c_void_p,
+            wt.DWORD,
+            ctypes.POINTER(_GUID),
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        self.ole32.CoCreateInstance.restype = ctypes.HRESULT
+
+        # advapi32
+        self.advapi32.OpenSCManagerW.argtypes = [wt.LPCWSTR, wt.LPCWSTR, wt.DWORD]
+        self.advapi32.OpenSCManagerW.restype = wt.HANDLE
+        self.advapi32.OpenServiceW.argtypes = [wt.HANDLE, wt.LPCWSTR, wt.DWORD]
+        self.advapi32.OpenServiceW.restype = wt.HANDLE
+        self.advapi32.QueryServiceStatusEx.argtypes = [
+            wt.HANDLE,
+            wt.DWORD,
+            ctypes.c_void_p,
+            wt.DWORD,
+            ctypes.POINTER(wt.DWORD),
+        ]
+        self.advapi32.QueryServiceStatusEx.restype = wt.BOOL
+        self.advapi32.CloseServiceHandle.argtypes = [wt.HANDLE]
+        self.advapi32.CloseServiceHandle.restype = wt.BOOL
+
+        # ntdll
+        self.ntdll.NtQuerySystemInformation.argtypes = [
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wt.ULONG,
+            ctypes.POINTER(wt.ULONG),
+        ]
+        self.ntdll.NtQuerySystemInformation.restype = ctypes.c_long
+
+        # shell32
+        self.shell32.SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
+        self.shell32.SHQueryUserNotificationState.restype = ctypes.HRESULT
+
+        # user32
+        self.user32.GetForegroundWindow.argtypes = []
+        self.user32.GetForegroundWindow.restype = wt.HWND
+        self.user32.IsWindowVisible.argtypes = [wt.HWND]
+        self.user32.IsWindowVisible.restype = wt.BOOL
+        self.user32.IsIconic.argtypes = [wt.HWND]
+        self.user32.IsIconic.restype = wt.BOOL
+        self.user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+        self.user32.GetClassNameW.restype = ctypes.c_int
+        self.user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+        self.user32.GetWindowRect.restype = wt.BOOL
+        self.user32.MonitorFromWindow.argtypes = [wt.HWND, wt.DWORD]
+        self.user32.MonitorFromWindow.restype = wt.HMONITOR
+        self.user32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+        self.user32.GetMonitorInfoW.restype = wt.BOOL
+        self.user32.GetKeyState.argtypes = [ctypes.c_int]
+        self.user32.GetKeyState.restype = ctypes.c_short
+        self.user32.EnumWindows.argtypes = [_ENUM_WINDOWS_PROC, wt.LPARAM]
+        self.user32.EnumWindows.restype = wt.BOOL
+        self.user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+        self.user32.GetWindowTextW.restype = ctypes.c_int
+
+        # wininet
+        self.wininet.InternetGetConnectedState.argtypes = [ctypes.POINTER(wt.DWORD), wt.DWORD]
+        self.wininet.InternetGetConnectedState.restype = wt.BOOL
+
+        # iphlpapi
+        if hasattr(self.iphlpapi, "GetIfTable2"):
+            self.iphlpapi.GetIfTable2.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+            self.iphlpapi.GetIfTable2.restype = wt.DWORD
+        if hasattr(self.iphlpapi, "FreeMibTable"):
+            self.iphlpapi.FreeMibTable.argtypes = [ctypes.c_void_p]
+            self.iphlpapi.FreeMibTable.restype = None
+        self.iphlpapi.GetIfTable.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(wt.ULONG),
+            wt.BOOL,
+        ]
+        self.iphlpapi.GetIfTable.restype = wt.DWORD
+
+
+_WIN32_LOCK = threading.Lock()
+_WIN32_APIS: _Win32Registry | None = None
+
+
+def _get_win32_apis() -> _Win32Registry | None:
+    """Return the singleton private Win32 WinDLL registry (initialized once under a lock)."""
+    global _WIN32_APIS
+    if os.name != "nt":
+        return None
+    if _WIN32_APIS is not None:
+        return _WIN32_APIS
+    with _WIN32_LOCK:
+        if _WIN32_APIS is None:
+            _WIN32_APIS = _Win32Registry()
+    return _WIN32_APIS
+
+
+if os.name == "nt":
+    _get_win32_apis()
+
+
+# ---------------------------------------------------------------------------
+# 1. Battery & Charging Status (Win32 GetSystemPowerStatus — < 0.1ms)
+# ---------------------------------------------------------------------------
+
+
+def get_battery_status() -> dict[str, Any]:
+    """Read Windows battery level & charging state in <0.1ms via Win32 GetSystemPowerStatus."""
+    apis = _get_win32_apis()
+    if apis is None:
+        return {"present": False, "percent": 100, "charging": False, "ac_online": True, "secs_left": -1}
+    try:
+        sps = _SYSTEM_POWER_STATUS()
+        if apis.kernel32.GetSystemPowerStatus(ctypes.byref(sps)):
+            # BatteryFlag 128 = no system battery (desktop PC)
+            no_batt = bool(sps.BatteryFlag & 128) or (sps.BatteryLifePercent == 255)
+            ac_online = sps.ACLineStatus == 1
+            charging = bool(sps.BatteryFlag & 8) or (ac_online and not no_batt and sps.BatteryLifePercent < 100)
+            pct = 100 if no_batt else max(0, min(100, int(sps.BatteryLifePercent)))
+            secs = -1 if sps.BatteryLifeTime == 0xFFFFFFFF else int(sps.BatteryLifeTime)
+            return {
+                "present": not no_batt,
+                "percent": pct,
+                "charging": charging,
+                "ac_online": ac_online,
+                "secs_left": secs,
+            }
+    except Exception:
+        pass
+    return {"present": False, "percent": 100, "charging": False, "ac_online": True, "secs_left": -1}
+
+
+# ---------------------------------------------------------------------------
+# 2. Live Mic & Camera Privacy Indicators (Hardware CoreAudio + Win32 FrameServer + ConsentStore)
+# ---------------------------------------------------------------------------
+
+
 def _is_coreaudio_mic_active() -> bool:
     """Hardware-level (<0.5ms) CoreAudio eCapture IAudioSessionManager2 check for ANY active microphone stream."""
-    if os.name != "nt":
+    apis = _get_win32_apis()
+    if apis is None:
         return False
     try:
         from ctypes import POINTER, byref, c_int, c_uint, c_void_p, HRESULT
 
-        ole32 = ctypes.windll.ole32
+        ole32 = apis.ole32
         ole32.CoInitialize(None)
         clsid = _GUID.from_str("BCDE0395-E52F-467C-8E3D-C4579291692E")
         iid_enum = _GUID.from_str("A95664D2-9614-4F35-A746-DE8DB63617E6")
@@ -184,20 +380,11 @@ def _is_coreaudio_mic_active() -> bool:
 
 def _get_frameserver_state_and_pid() -> tuple[bool, int]:
     """Hardware-level (<0.1ms) Win32 SCM query returning (is_running, pid) for Windows Camera FrameServer."""
-    if os.name != "nt":
+    apis = _get_win32_apis()
+    if apis is None:
         return False, 0
     try:
-        adv = ctypes.windll.advapi32
-        adv.OpenSCManagerW.argtypes = [wt.LPCWSTR, wt.LPCWSTR, wt.DWORD]
-        adv.OpenSCManagerW.restype = wt.HANDLE
-        adv.OpenServiceW.argtypes = [wt.HANDLE, wt.LPCWSTR, wt.DWORD]
-        adv.OpenServiceW.restype = wt.HANDLE
-        adv.QueryServiceStatusEx.argtypes = [
-            wt.HANDLE, wt.DWORD, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(wt.DWORD),
-        ]
-        adv.QueryServiceStatusEx.restype = wt.BOOL
-        adv.CloseServiceHandle.argtypes = [wt.HANDLE]
-        adv.CloseServiceHandle.restype = wt.BOOL
+        adv = apis.advapi32
         scm = adv.OpenSCManagerW(None, None, 0x0001)  # SC_MANAGER_CONNECT
         if not scm:
             return False, 0
@@ -221,16 +408,17 @@ def _get_frameserver_state_and_pid() -> tuple[bool, int]:
 
 def _get_process_cpu_ticks_nt(target_pid: int) -> int:
     """Read KernelTime + UserTime (100ns ticks) for ANY PID (including LocalService) via NtQuerySystemInformation (<0.4ms)."""
-    if os.name != "nt" or target_pid <= 0:
+    apis = _get_win32_apis()
+    if apis is None or target_pid <= 0:
         return -1
     try:
         import struct
 
-        ntdll = ctypes.windll.ntdll
+        ntdll = apis.ntdll
         buf_size = 512 * 1024
         for _ in range(4):
             buf = ctypes.create_string_buffer(buf_size)
-            ret_len = ctypes.c_ulong(0)
+            ret_len = wt.ULONG(0)
             st = ntdll.NtQuerySystemInformation(5, buf, buf_size, ctypes.byref(ret_len))
             if st == 0:
                 raw = buf.raw
@@ -477,15 +665,20 @@ class WeatherTracker:
         self.trigger_refresh_async()
 
     def get_weather(self) -> dict[str, Any]:
-        if time.time() - self._last_ts > 1800.0 and not self._fetching:
-            self.trigger_refresh_async()
+        need_refresh = False
         with self._lock:
-            return dict(self._data)
+            if time.time() - self._last_ts > 1800.0 and not self._fetching:
+                need_refresh = True
+            data = dict(self._data)
+        if need_refresh:
+            self.trigger_refresh_async()
+        return data
 
     def trigger_refresh_async(self) -> None:
-        if self._fetching:
-            return
-        self._fetching = True
+        with self._lock:
+            if self._fetching:
+                return
+            self._fetching = True
         threading.Thread(target=self._worker, daemon=True).start()
 
     def _worker(self) -> None:
@@ -525,7 +718,8 @@ class WeatherTracker:
         except Exception:
             log.debug("Weather refresh failed", exc_info=True)
         finally:
-            self._fetching = False
+            with self._lock:
+                self._fetching = False
 
     @staticmethod
     def _map_wmo(code: int, is_day: bool) -> str:
@@ -559,10 +753,13 @@ class SyncedLyricsTracker:
         self._fetching_key: str = ""
 
     def request_track(self, artist: str, title: str, duration_sec: float = 0.0) -> None:
-        key = f"{artist.strip().lower()}||{title.strip().lower()}"
-        if not title.strip() or key in self._cache or self._fetching_key == key:
+        if not title.strip():
             return
-        self._fetching_key = key
+        key = f"{artist.strip().lower()}||{title.strip().lower()}"
+        with self._lock:
+            if key in self._cache or self._fetching_key == key:
+                return
+            self._fetching_key = key
         threading.Thread(
             target=self._fetch_worker,
             args=(key, artist.strip(), title.strip(), float(duration_sec)),
@@ -836,6 +1033,93 @@ public static class AudioSwitchHelper {
 """
 
 
+_AUDIO_CACHE_TTL_SEC = 15.0
+_audio_cache_lock = threading.Lock()
+_audio_cache_devices: list[dict[str, Any]] = []
+_audio_cache_ts: float = 0.0
+_audio_fetching: bool = False
+_audio_callbacks: list[Callable[[list[dict[str, Any]]], Any]] = []
+
+
+def get_cached_audio_output_devices(max_age_sec: float = _AUDIO_CACHE_TTL_SEC) -> list[dict[str, Any]] | None:
+    """Return cached playback devices if fresh within max_age_sec, else None."""
+    with _audio_cache_lock:
+        if _audio_cache_devices and (time.time() - _audio_cache_ts) <= max(0.0, float(max_age_sec)):
+            return [dict(d) for d in _audio_cache_devices]
+    return None
+
+
+def invalidate_audio_output_cache() -> None:
+    """Clear cached playback devices so the next async request fetches fresh state."""
+    global _audio_cache_ts
+    with _audio_cache_lock:
+        _audio_cache_devices.clear()
+        _audio_cache_ts = 0.0
+
+
+def _audio_fetch_worker() -> None:
+    global _audio_cache_ts, _audio_fetching
+    devices: list[dict[str, Any]] = []
+    try:
+        devices = list_audio_output_devices_sync() or []
+    except Exception:
+        log.debug("Async audio output fetch failed", exc_info=True)
+        devices = []
+    finally:
+        with _audio_cache_lock:
+            if devices:
+                _audio_cache_devices[:] = [dict(d) for d in devices]
+                _audio_cache_ts = time.time()
+            callbacks = list(_audio_callbacks)
+            _audio_callbacks.clear()
+            _audio_fetching = False
+
+    for cb in callbacks:
+        try:
+            cb([dict(d) for d in devices])
+        except Exception:
+            log.debug("Audio output callback raised an exception", exc_info=True)
+
+
+def list_audio_output_devices_async(
+    callback: Callable[[list[dict[str, Any]]], Any],
+    *,
+    force_refresh: bool = False,
+    max_age_sec: float = _AUDIO_CACHE_TTL_SEC,
+) -> None:
+    """Fetch playback devices off the UI thread with TTL cache & concurrent request coalescing."""
+    global _audio_fetching
+    cached: list[dict[str, Any]] | None = None
+    start_worker = False
+    with _audio_cache_lock:
+        if (
+            not force_refresh
+            and _audio_cache_devices
+            and (time.time() - _audio_cache_ts) <= max(0.0, float(max_age_sec))
+        ):
+            cached = [dict(d) for d in _audio_cache_devices]
+        else:
+            _audio_callbacks.append(callback)
+            if not _audio_fetching:
+                _audio_fetching = True
+                start_worker = True
+
+    if cached is not None:
+        try:
+            callback(cached)
+        except Exception:
+            log.debug("Audio output cached callback raised an exception", exc_info=True)
+        return
+
+    if start_worker:
+        threading.Thread(target=_audio_fetch_worker, daemon=True).start()
+
+
+def warm_audio_output_devices_async() -> None:
+    """Pre-warm the audio output device cache in the background."""
+    list_audio_output_devices_async(lambda _devs: None)
+
+
 def list_audio_output_devices_sync() -> list[dict[str, Any]]:
     """List active Windows audio playback devices (Speakers, Headphones, Bluetooth) with default flag."""
     if os.name != "nt":
@@ -869,6 +1153,7 @@ def list_audio_output_devices_sync() -> list[dict[str, Any]]:
 
 def set_default_audio_output_sync(device_id: str) -> bool:
     """Switch Windows default audio output device immediately via IPolicyConfig."""
+    global _audio_cache_ts
     if os.name != "nt" or not device_id:
         return False
     import base64
@@ -884,7 +1169,18 @@ def set_default_audio_output_sync(device_id: str) -> bool:
             timeout=6,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        return res.returncode == 0
+        ok = res.returncode == 0
+        if ok:
+            with _audio_cache_lock:
+                if _audio_cache_devices:
+                    if any(d.get("id") == device_id for d in _audio_cache_devices):
+                        for d in _audio_cache_devices:
+                            d["default"] = d.get("id") == device_id
+                        _audio_cache_ts = time.time()
+                    else:
+                        _audio_cache_devices.clear()
+                        _audio_cache_ts = 0.0
+        return ok
     except Exception:
         log.debug("Failed to switch default audio output", exc_info=True)
         return False
@@ -894,38 +1190,15 @@ def set_default_audio_output_sync(device_id: str) -> bool:
 # 8. Fullscreen App / Game / Video Detector (Win32 — < 0.1ms)
 # ---------------------------------------------------------------------------
 
-class _MONITORINFO(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wt.DWORD),
-        ("rcMonitor", wt.RECT),
-        ("rcWork", wt.RECT),
-        ("dwFlags", wt.DWORD),
-    ]
-
 
 def is_primary_monitor_fullscreen(exclude_hwnd: int = 0) -> bool:
     """Return True if a fullscreen video (YouTube/VLC/F11), presentation, or game covers the primary monitor."""
-    if os.name != "nt":
+    apis = _get_win32_apis()
+    if apis is None:
         return False
     try:
-        u32 = ctypes.windll.user32
-        sh32 = ctypes.windll.shell32
-
-        # Declare 64-bit-safe Win32 signatures so HWND/HMONITOR handles are never truncated
-        u32.GetForegroundWindow.argtypes = []
-        u32.GetForegroundWindow.restype = wt.HWND
-        u32.IsWindowVisible.argtypes = [wt.HWND]
-        u32.IsWindowVisible.restype = wt.BOOL
-        u32.IsIconic.argtypes = [wt.HWND]
-        u32.IsIconic.restype = wt.BOOL
-        u32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
-        u32.GetClassNameW.restype = ctypes.c_int
-        u32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
-        u32.GetWindowRect.restype = wt.BOOL
-        u32.MonitorFromWindow.argtypes = [wt.HWND, wt.DWORD]
-        u32.MonitorFromWindow.restype = wt.HMONITOR
-        u32.GetMonitorInfoW.argtypes = [wt.HMONITOR, ctypes.POINTER(_MONITORINFO)]
-        u32.GetMonitorInfoW.restype = wt.BOOL
+        u32 = apis.user32
+        sh32 = apis.shell32
 
         # 1. Check Windows Shell notification state (catches exclusive D3D fullscreen games & presentation mode)
         # Note: Do NOT include QUNS_BUSY (2) — Windows 11 returns QUNS_BUSY during Focus Assist / DND even on normal desktop.
@@ -1012,10 +1285,11 @@ def get_display_brightness_sync() -> int | None:
 
 def get_lock_key_states() -> tuple[bool, bool]:
     """Return (caps_lock_on, num_lock_on) via Win32 GetKeyState."""
-    if os.name != "nt":
+    apis = _get_win32_apis()
+    if apis is None:
         return False, False
     try:
-        u32 = ctypes.windll.user32
+        u32 = apis.user32
         caps = bool(u32.GetKeyState(0x14) & 0x0001)
         num = bool(u32.GetKeyState(0x90) & 0x0001)
         return caps, num
@@ -1105,12 +1379,54 @@ class _MIB_IFROW(ctypes.Structure):
 
 
 def _get_net_bytes_total() -> tuple[int, int]:
-    """Sum active non-loopback network interface rx/tx bytes via Win32 iphlpapi.GetIfTable (<0.5ms)."""
-    if os.name != "nt":
+    """Sum active non-loopback network interface rx/tx bytes via 64-bit Win32 GetIfTable2 (<0.5ms)."""
+    apis = _get_win32_apis()
+    if apis is None:
         return 0, 0
+    iph = apis.iphlpapi
+
+    if hasattr(iph, "GetIfTable2") and hasattr(iph, "FreeMibTable"):
+        tbl_ptr = ctypes.c_void_p()
+        try:
+            if iph.GetIfTable2(ctypes.byref(tbl_ptr)) == 0 and tbl_ptr.value:
+                num = ctypes.cast(tbl_ptr, ctypes.POINTER(wt.ULONG))[0]
+                row_size = ctypes.sizeof(_MIB_IF_ROW2)
+                base_addr = int(tbl_ptr.value) + _MIB_IF_TABLE2.Table.offset
+                hw_rx, hw_tx = 0, 0
+                hw_count = 0
+                other_rx, other_tx = 0, 0
+                for i in range(min(int(num), 256)):
+                    row = _MIB_IF_ROW2.from_address(base_addr + i * row_size)
+                    if row.Type == 24:  # IF_TYPE_SOFTWARE_LOOPBACK
+                        continue
+                    if row.OperStatus != 1:  # IfOperStatusUp == 1
+                        continue
+                    flags = int(row.InterfaceAndOperStatusFlags)
+                    if flags & 0x02:  # FilterInterface (WFP/QoS LightWeight Filter)
+                        continue
+                    in_oct = int(row.InOctets)
+                    out_oct = int(row.OutOctets)
+                    if flags & 0x01:  # HardwareInterface
+                        hw_rx += in_oct
+                        hw_tx += out_oct
+                        hw_count += 1
+                    else:
+                        other_rx += in_oct
+                        other_tx += out_oct
+                if hw_count > 0:
+                    return hw_rx, hw_tx
+                return other_rx, other_tx
+        except Exception:
+            pass
+        finally:
+            if tbl_ptr.value:
+                try:
+                    iph.FreeMibTable(tbl_ptr)
+                except Exception:
+                    pass
+
     try:
-        iph = ctypes.windll.iphlpapi
-        size = wt.DWORD(0)
+        size = wt.ULONG(0)
         iph.GetIfTable(None, ctypes.byref(size), False)
         if size.value <= 0 or size.value > 2_000_000:
             return 0, 0
@@ -1121,7 +1437,7 @@ def _get_net_bytes_total() -> tuple[int, int]:
         row_size = ctypes.sizeof(_MIB_IFROW)
         base_addr = ctypes.addressof(buf) + 4
         rx, tx = 0, 0
-        for i in range(min(num, 64)):
+        for i in range(min(int(num), 64)):
             row = _MIB_IFROW.from_address(base_addr + i * row_size)
             if row.dwType == 24:  # MIB_IF_TYPE_LOOPBACK
                 continue
@@ -1134,11 +1450,12 @@ def _get_net_bytes_total() -> tuple[int, int]:
 
 
 def _is_internet_connected() -> bool:
-    if os.name != "nt":
+    apis = _get_win32_apis()
+    if apis is None:
         return True
     try:
         flags = wt.DWORD(0)
-        return bool(ctypes.windll.wininet.InternetGetConnectedState(ctypes.byref(flags), 0))
+        return bool(apis.wininet.InternetGetConnectedState(ctypes.byref(flags), 0))
     except Exception:
         return True
 
@@ -1182,10 +1499,10 @@ class NetworkTracker:
         rx, tx = _get_net_bytes_total()
         if self._last_ts > 0.0:
             dt = max(0.2, now - self._last_ts)
-            if rx >= self._last_rx:
-                self._down_bps = (rx - self._last_rx) / dt
-            if tx >= self._last_tx:
-                self._up_bps = (tx - self._last_tx) / dt
+            drx = rx - self._last_rx
+            dtx = tx - self._last_tx
+            self._down_bps = (drx / dt) if drx >= 0 else 0.0
+            self._up_bps = (dtx / dt) if dtx >= 0 else 0.0
         self._last_rx = rx
         self._last_tx = tx
         self._last_ts = now
@@ -1286,12 +1603,13 @@ class BluetoothTracker:
 
 def _mic_endpoint_mute(toggle: bool = False) -> bool:
     """Read or toggle default capture (microphone) mute via CoreAudio IAudioEndpointVolume."""
-    if os.name != "nt":
+    apis = _get_win32_apis()
+    if apis is None:
         return False
     try:
         from ctypes import POINTER, byref, c_int, c_uint, c_void_p, HRESULT
 
-        ole32 = ctypes.windll.ole32
+        ole32 = apis.ole32
         ole32.CoInitialize(None)
         clsid = _GUID.from_str("BCDE0395-E52F-467C-8E3D-C4579291692E")
         iid_enum = _GUID.from_str("A95664D2-9614-4F35-A746-DE8DB63617E6")
@@ -1348,7 +1666,18 @@ class MicPeakMeter:
     def __init__(self) -> None:
         self._meter: Any = None
         self._get_peak_fn: Any = None
+        self._release_fn: Any = None
         self._init_attempted: float = 0.0
+
+    def close(self) -> None:
+        if self._meter is not None and self._release_fn is not None:
+            try:
+                self._release_fn(self._meter)
+            except Exception:
+                pass
+        self._meter = None
+        self._get_peak_fn = None
+        self._release_fn = None
 
     def _ensure_init(self) -> bool:
         if self._get_peak_fn is not None:
@@ -1357,12 +1686,13 @@ class MicPeakMeter:
         if now - self._init_attempted < 3.0:
             return False
         self._init_attempted = now
-        if os.name != "nt":
+        apis = _get_win32_apis()
+        if apis is None:
             return False
         try:
             from ctypes import POINTER, byref, c_float, c_int, c_uint, c_void_p, HRESULT
 
-            ole32 = ctypes.windll.ole32
+            ole32 = apis.ole32
             ole32.CoInitialize(None)
             clsid = _GUID.from_str("BCDE0395-E52F-467C-8E3D-C4579291692E")
             iid_enum = _GUID.from_str("A95664D2-9614-4F35-A746-DE8DB63617E6")
@@ -1396,6 +1726,7 @@ class MicPeakMeter:
 
             mvt = ctypes.cast(ctypes.cast(meter_p, POINTER(c_void_p))[0], POINTER(c_void_p))
             self._meter = meter_p
+            self._release_fn = ctypes.WINFUNCTYPE(ctypes.c_ulong, c_void_p)(mvt[2])
             self._get_peak_fn = ctypes.WINFUNCTYPE(HRESULT, c_void_p, POINTER(c_float))(mvt[3])
             return True
         except Exception:
@@ -1410,8 +1741,7 @@ class MicPeakMeter:
             if self._get_peak_fn(self._meter, ctypes.byref(pk)) == 0:
                 return max(0.0, min(1.0, float(pk.value)))
         except Exception:
-            self._meter = None
-            self._get_peak_fn = None
+            self.close()
         return 0.0
 
 
@@ -1435,12 +1765,12 @@ class CallActivityTracker:
         self._muted: bool = False
 
     def _detect_call_window(self) -> str:
-        if os.name != "nt":
+        apis = _get_win32_apis()
+        if apis is None:
             return ""
         found = [""]
         try:
-            u32 = ctypes.windll.user32
-            EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
+            u32 = apis.user32
 
             def _cb(hwnd: Any, _lp: Any) -> bool:
                 if not u32.IsWindowVisible(hwnd):
@@ -1454,7 +1784,7 @@ class CallActivityTracker:
                             return False
                 return True
 
-            u32.EnumWindows(EnumProc(_cb), 0)
+            u32.EnumWindows(_ENUM_WINDOWS_PROC(_cb), 0)
         except Exception:
             pass
         return found[0]

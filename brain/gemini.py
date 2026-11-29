@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import random
 import re
+import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from google import genai
@@ -14,8 +18,10 @@ from google.genai import types
 
 import config
 from brain.history import history_to_gemini
+from database.repository import db
 
 log = logging.getLogger("jarvis.brain.gemini")
+_INITIAL_ENV_MODEL: str = (config.LLM_MODEL or "").strip()
 
 PRIMARY_COOLDOWN_SECONDS = 180
 PRIMARY_MAX_COOLDOWN_SECONDS = 3600
@@ -345,34 +351,63 @@ def is_local_model(model: str | None) -> bool:
     return m.startswith(("lmstudio:", "local:", "ollama:", "llamacpp:", "bonsai:"))
 
 
-def _persist_env_model(resolved: str) -> None:
-    """Persist LLM_MODEL, LLM_FAST_MODEL, and LLM_DEEP_MODEL in .env so model choice survives restarts."""
+def _active_model_state_path() -> Path:
+    """Return runtime cache path for active model selection (outside .env so hot-reload never loops)."""
+    return Path(config.BASE_DIR) / ".cache" / "active_model.json"
+
+
+def _persist_active_model(resolved: str) -> None:
+    """Persist active model selection to .cache/active_model.json without modifying .env."""
     try:
-        env_path = config.BASE_DIR / ".env"
-        if not env_path.exists():
-            return
-        text = env_path.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        updated_keys: set[str] = set()
-        new_lines: list[str] = []
-        for line in lines:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or "=" not in stripped:
-                new_lines.append(line)
-                continue
-            k, _ = stripped.split("=", 1)
-            k_clean = k.strip()
-            if k_clean in ("LLM_MODEL", "LLM_FAST_MODEL", "LLM_DEEP_MODEL"):
-                new_lines.append(f"{k_clean}={resolved}")
-                updated_keys.add(k_clean)
-            else:
-                new_lines.append(line)
-        for k_req in ("LLM_MODEL", "LLM_FAST_MODEL", "LLM_DEEP_MODEL"):
-            if k_req not in updated_keys:
-                new_lines.append(f"{k_req}={resolved}")
-        env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+        state_path = _active_model_state_path()
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "model": resolved,
+            "env_model": _INITIAL_ENV_MODEL,
+            "updated_at": round(time.time(), 3),
+        }
+        tmp_path = state_path.with_name(f".{state_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.replace(tmp_path, state_path)
+        finally:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
     except Exception as exc:
-        log.debug("Could not persist active model to .env: %s", exc)
+        log.debug("Could not persist active model to cache: %s", exc)
+
+
+def get_active_model() -> str:
+    """Return the currently active primary LLM model ID."""
+    return (config.LLM_MODEL or "").strip()
+
+
+def load_persisted_model() -> str:
+    """Restore persisted model choice from .cache/active_model.json unless .env was manually changed."""
+    try:
+        state_path = _active_model_state_path()
+        if not state_path.exists():
+            return get_active_model()
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return get_active_model()
+        saved_model = str(data.get("model") or "").strip()
+        if not saved_model:
+            return get_active_model()
+        saved_env = data.get("env_model")
+        if isinstance(saved_env, str) and saved_env.strip() and saved_env.strip() != _INITIAL_ENV_MODEL:
+            # User manually edited LLM_MODEL in .env -> respect the manual .env override.
+            return get_active_model()
+        config.LLM_MODEL = saved_model
+        config.LLM_FAST_MODEL = saved_model
+        config.LLM_DEEP_MODEL = saved_model
+        return saved_model
+    except Exception as exc:
+        log.debug("Could not load persisted active model: %s", exc)
+        return get_active_model()
 
 
 def set_active_model(model_or_preset: str) -> str:
@@ -387,9 +422,15 @@ def set_active_model(model_or_preset: str) -> str:
     config.LLM_DEEP_MODEL = resolved
     _primary_down_until = 0.0
     _primary_failures = 0
-    _persist_env_model(resolved)
+    _persist_active_model(resolved)
     log.info("Switched active JARVIS LLM model to: %s", resolved)
     return resolved
+
+
+try:
+    load_persisted_model()
+except Exception:
+    pass
 
 
 class _LocalFunctionCall:

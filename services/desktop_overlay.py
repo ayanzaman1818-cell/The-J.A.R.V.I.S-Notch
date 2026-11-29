@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import ctypes.wintypes as wt
 import html
 import logging
 import math
@@ -32,6 +33,108 @@ from tools.base import ToolContext
 log = logging.getLogger("jarvis.desktop_overlay")
 
 _OVERLAY_INSTANCE: DesktopOverlayService | None = None
+_OVERLAY_WIN32_LOCK = threading.Lock()
+_OVERLAY_WIN32_APIS: "_OverlayWin32APIs | None" = None
+
+if os.name == "nt":
+    _ENUM_WINDOWS_PROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+    class _WIN32_MSG(ctypes.Structure):
+        _fields_ = [
+            ("hwnd", wt.HWND),
+            ("message", wt.UINT),
+            ("wParam", wt.WPARAM),
+            ("lParam", wt.LPARAM),
+            ("time", wt.DWORD),
+            ("pt", wt.POINT),
+        ]
+else:
+    _ENUM_WINDOWS_PROC = None
+    _WIN32_MSG = None
+
+
+class _OverlayWin32APIs:
+    """Private 64-bit WinDLL registry for desktop_overlay.py (never mutates global ctypes.windll)."""
+
+    def __init__(self) -> None:
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+        self.ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+        self.winmm = ctypes.WinDLL("winmm", use_last_error=True)
+
+        self.user32.EnumWindows.argtypes = [_ENUM_WINDOWS_PROC, wt.LPARAM]
+        self.user32.EnumWindows.restype = wt.BOOL
+        self.user32.GetWindowTextLengthW.argtypes = [wt.HWND]
+        self.user32.GetWindowTextLengthW.restype = ctypes.c_int
+        self.user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+        self.user32.GetWindowTextW.restype = ctypes.c_int
+        self.user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+        self.user32.GetClassNameW.restype = ctypes.c_int
+        self.user32.IsWindowVisible.argtypes = [wt.HWND]
+        self.user32.IsWindowVisible.restype = wt.BOOL
+        self.user32.IsIconic.argtypes = [wt.HWND]
+        self.user32.IsIconic.restype = wt.BOOL
+        self.user32.GetForegroundWindow.argtypes = []
+        self.user32.GetForegroundWindow.restype = wt.HWND
+        self.user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+        self.user32.GetWindowThreadProcessId.restype = wt.DWORD
+        self.user32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
+        self.user32.AttachThreadInput.restype = wt.BOOL
+        self.user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+        self.user32.ShowWindow.restype = wt.BOOL
+        self.user32.BringWindowToTop.argtypes = [wt.HWND]
+        self.user32.BringWindowToTop.restype = wt.BOOL
+        self.user32.SetForegroundWindow.argtypes = [wt.HWND]
+        self.user32.SetForegroundWindow.restype = wt.BOOL
+        self.user32.GetDC.argtypes = [wt.HWND]
+        self.user32.GetDC.restype = wt.HDC
+        self.user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
+        self.user32.ReleaseDC.restype = ctypes.c_int
+        self.user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+        self.user32.GetSystemMetrics.restype = ctypes.c_int
+        self.user32.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, wt.UINT, wt.UINT]
+        self.user32.RegisterHotKey.restype = wt.BOOL
+        self.user32.UnregisterHotKey.argtypes = [wt.HWND, ctypes.c_int]
+        self.user32.UnregisterHotKey.restype = wt.BOOL
+        self.user32.PeekMessageW.argtypes = [ctypes.c_void_p, wt.HWND, wt.UINT, wt.UINT, wt.UINT]
+        self.user32.PeekMessageW.restype = wt.BOOL
+        self.user32.keybd_event.argtypes = [wt.BYTE, wt.BYTE, wt.DWORD, ctypes.c_size_t]
+        self.user32.keybd_event.restype = None
+
+        self.gdi32.GetPixel.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int]
+        self.gdi32.GetPixel.restype = wt.COLORREF
+
+        self.kernel32.GetSystemTimes.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+        self.kernel32.GetSystemTimes.restype = wt.BOOL
+        self.kernel32.GlobalMemoryStatusEx.argtypes = [ctypes.c_void_p]
+        self.kernel32.GlobalMemoryStatusEx.restype = wt.BOOL
+        self.kernel32.GetCurrentThreadId.argtypes = []
+        self.kernel32.GetCurrentThreadId.restype = wt.DWORD
+
+        self.ole32.CoInitialize.argtypes = [wt.LPVOID]
+        self.ole32.CoInitialize.restype = ctypes.HRESULT
+        self.ole32.CoCreateInstance.argtypes = [
+            ctypes.c_void_p,
+            wt.LPVOID,
+            wt.DWORD,
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        self.ole32.CoCreateInstance.restype = ctypes.HRESULT
+
+        self.winmm.mciSendStringW.argtypes = [wt.LPCWSTR, wt.LPWSTR, wt.UINT, wt.HWND]
+        self.winmm.mciSendStringW.restype = wt.UINT
+
+
+def _get_overlay_win32_apis() -> _OverlayWin32APIs | None:
+    global _OVERLAY_WIN32_APIS
+    if os.name != "nt":
+        return None
+    with _OVERLAY_WIN32_LOCK:
+        if _OVERLAY_WIN32_APIS is None:
+            _OVERLAY_WIN32_APIS = _OverlayWin32APIs()
+        return _OVERLAY_WIN32_APIS
 
 
 def _ensure_stdlib_before_pyside() -> None:
@@ -93,7 +196,10 @@ class _WindowsAudioPeakMeter:
             iid_meter = _GUID("{C02216F6-8C67-4B5B-9D00-D008E73E0064}")
             iid_vol = _GUID("{5CDF2C82-841E-4546-9722-0CF74078229A}")
 
-            ole32 = ctypes.windll.ole32
+            apis = _get_overlay_win32_apis()
+            if apis is None:
+                return
+            ole32 = apis.ole32
             ole32.CoInitialize(None)
             enum_ptr = c_void_p()
             if ole32.CoCreateInstance(byref(clsid_enum), None, 23, byref(iid_enum), byref(enum_ptr)) != 0:
@@ -217,15 +323,17 @@ class _WindowsMicRecorder:
             self._sd_stream = None
 
         if os.name == "nt":
-            winmm = ctypes.windll.winmm
-            winmm.mciSendStringW(f"close {self._alias}", None, 0, 0)
-            rc1 = winmm.mciSendStringW(
-                f"open new type waveaudio alias {self._alias}", None, 0, 0
-            )
-            rc2 = winmm.mciSendStringW(f"record {self._alias}", None, 0, 0)
-            if rc1 == 0 and rc2 == 0:
-                self._recording = True
-                return True
+            apis = _get_overlay_win32_apis()
+            if apis is not None:
+                winmm = apis.winmm
+                winmm.mciSendStringW(f"close {self._alias}", None, 0, None)
+                rc1 = winmm.mciSendStringW(
+                    f"open new type waveaudio alias {self._alias}", None, 0, None
+                )
+                rc2 = winmm.mciSendStringW(f"record {self._alias}", None, 0, None)
+                if rc1 == 0 and rc2 == 0:
+                    self._recording = True
+                    return True
         return False
 
     def stop(self) -> bytes:
@@ -252,10 +360,12 @@ class _WindowsMicRecorder:
                 log.debug("sounddevice stop failed", exc_info=True)
 
         elif os.name == "nt":
-            winmm = ctypes.windll.winmm
-            winmm.mciSendStringW(f"stop {self._alias}", None, 0, 0)
-            winmm.mciSendStringW(f'save {self._alias} "{self._wav_path}"', None, 0, 0)
-            winmm.mciSendStringW(f"close {self._alias}", None, 0, 0)
+            apis = _get_overlay_win32_apis()
+            if apis is not None:
+                winmm = apis.winmm
+                winmm.mciSendStringW(f"stop {self._alias}", None, 0, None)
+                winmm.mciSendStringW(f'save {self._alias} "{self._wav_path}"', None, 0, None)
+                winmm.mciSendStringW(f"close {self._alias}", None, 0, None)
 
         try:
             p = Path(self._wav_path)
@@ -310,7 +420,7 @@ def _format_reply_html(user_query: str, reply_text: str, thinking: bool = False)
         return (
             header
             + "<div style='color:#38bdf8;font-size:12.5px;font-weight:600;margin-top:6px;'>"
-            "✨ JARVIS is analyzing and executing tools...</div>"
+            "JARVIS is analyzing and executing tools...</div>"
         )
 
     body = html.escape(reply_text or "")
@@ -338,6 +448,17 @@ def _format_reply_html(user_query: str, reply_text: str, thinking: bool = False)
         "border-radius:10px;font-size:11px;font-weight:700;'>JARVIS</span>"
         f"<div style='color:#e2e8f0;font-size:13px;line-height:1.48;margin-top:5px;'>{body}</div></div>"
     )
+
+
+def _format_chat_turns_html(turns: list[tuple[str, str]], pending_query: str | None = None) -> str:
+    """Format full multi-turn conversation history with optional pending thinking turn."""
+    blocks = [_format_reply_html(q, r, thinking=False) for q, r in turns]
+    if pending_query is not None:
+        blocks.append(_format_reply_html(pending_query, "", thinking=True))
+    if not blocks:
+        return ""
+    sep = "<div style='height:1px;background:rgba(255,255,255,0.08);margin:10px 0;'></div>"
+    return sep.join(blocks)
 
 
 # --- Core Service Class ---
@@ -571,7 +692,8 @@ class DesktopOverlayService:
         """Instant <0.1ms Win32 kernel32 GetSystemTimes & GlobalMemoryStatusEx check (no subprocess)."""
         cpu_pct = self._last_cpu_pct
         ram_pct = 45.0
-        if os.name == "nt":
+        apis = _get_overlay_win32_apis()
+        if apis is not None:
             try:
                 class _FILETIME(ctypes.Structure):
                     _fields_ = [("dwLowDateTime", ctypes.c_ulong), ("dwHighDateTime", ctypes.c_ulong)]
@@ -579,7 +701,7 @@ class DesktopOverlayService:
                 idle_ft = _FILETIME()
                 kernel_ft = _FILETIME()
                 user_ft = _FILETIME()
-                if ctypes.windll.kernel32.GetSystemTimes(
+                if apis.kernel32.GetSystemTimes(
                     ctypes.byref(idle_ft), ctypes.byref(kernel_ft), ctypes.byref(user_ft)
                 ):
                     idle = (idle_ft.dwHighDateTime << 32) | idle_ft.dwLowDateTime
@@ -598,7 +720,7 @@ class DesktopOverlayService:
                 from tools.pc_control import _MEMORYSTATUSEX
                 mem = _MEMORYSTATUSEX()
                 mem.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
-                if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
+                if apis.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
                     ram_pct = float(mem.dwMemoryLoad)
             except Exception:
                 pass
@@ -606,14 +728,14 @@ class DesktopOverlayService:
 
     def _detect_now_playing_fast(self) -> dict[str, Any]:
         """Fast Win32 EnumWindows check for currently playing Spotify / media window title (no PowerShell spawn)."""
-        if os.name != "nt":
+        apis = _get_overlay_win32_apis()
+        if apis is None or _ENUM_WINDOWS_PROC is None:
             return {"playing": False, "track": "No song playing right now", "source": "Media Idle"}
 
         spotify_titles: list[str] = []
         apple_titles: list[str] = []
         browser_media_items: list[tuple[str, str, str]] = []
-        user32 = ctypes.windll.user32
-        EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        user32 = apis.user32
         cls_buf = ctypes.create_unicode_buffer(128)
 
         def _cb(hwnd: int, _lparam: int) -> bool:
@@ -656,7 +778,6 @@ class DesktopOverlayService:
                     b in t_low
                     for b in (
                         "google chrome",
-                        "microsoft​ edge",
                         "microsoft edge",
                         "mozilla firefox",
                         "visual studio code",
@@ -694,7 +815,7 @@ class DesktopOverlayService:
             return True
 
         try:
-            user32.EnumWindows(EnumWindowsProc(_cb), 0)
+            user32.EnumWindows(_ENUM_WINDOWS_PROC(_cb), 0)
         except Exception:
             pass
 
@@ -877,6 +998,11 @@ class DesktopOverlayService:
             except Exception:
                 pass
 
+        if len(self._album_art_cache) >= 24:
+            try:
+                self._album_art_cache.pop(next(iter(self._album_art_cache)))
+            except Exception:
+                pass
         self._album_art_cache[track_title] = {
             "bytes": art_bytes,
             "palette": palette,
@@ -906,7 +1032,7 @@ class DesktopOverlayService:
                 s = m.group(1).strip()
                 if not s or "@" in s or s.lower() in ("primary", "holidays in bangladesh"):
                     continue
-                entry = f"📅 Today: {s}"
+                entry = f"Today: {s}"
                 if entry not in parsed_events:
                     parsed_events.append(entry)
             self._cal_events_cache = parsed_events[:3]
@@ -963,18 +1089,18 @@ class DesktopOverlayService:
         cpu_pct, ram_pct = self._sample_cpu_ram_fast()
 
         if cpu_pct < 35.0:
-            cpu_word, cpu_icon, cpu_color = "Low", "🟢", "#34d399"
+            cpu_word, cpu_icon, cpu_color = "Low", "", "#34d399"
         elif cpu_pct < 75.0:
-            cpu_word, cpu_icon, cpu_color = "Normal", "🔵", "#38bdf8"
+            cpu_word, cpu_icon, cpu_color = "Normal", "", "#38bdf8"
         else:
-            cpu_word, cpu_icon, cpu_color = "High", "🔴", "#f87171"
+            cpu_word, cpu_icon, cpu_color = "High", "", "#f87171"
 
         if ram_pct < 50.0:
-            ram_word, ram_icon, ram_color = "Low", "🟢", "#34d399"
+            ram_word, ram_icon, ram_color = "Low", "", "#34d399"
         elif ram_pct < 80.0:
-            ram_word, ram_icon, ram_color = "Normal", "🔵", "#38bdf8"
+            ram_word, ram_icon, ram_color = "Normal", "", "#38bdf8"
         else:
-            ram_word, ram_icon, ram_color = "High", "🟠", "#fb923c"
+            ram_word, ram_icon, ram_color = "High", "", "#fb923c"
 
         # Important Events: Upcoming Reminders + High/Open Tasks + Cached Google Calendar Events
         events: list[str] = []
@@ -989,7 +1115,7 @@ class DesktopOverlayService:
                 if msg.startswith("[AGENT]"):
                     continue
                 due = str(r.get("due_at") or "")[11:16] or str(r.get("due_at") or "")[:10]
-                events.append(f"⏰ {due} — {msg[:46]}")
+                events.append(f"{due} — {msg[:46]}")
                 if len(events) >= 3:
                     break
         except Exception:
@@ -1000,9 +1126,9 @@ class DesktopOverlayService:
                 tasks = db.list_tasks(status="open", limit=4, user_id=self.owner_id)
                 for t in tasks:
                     prio = str(t.get("priority", "normal")).lower()
-                    icon = "🔥" if prio == "high" else "📌"
+                    prefix = "[!] " if prio == "high" else ""
                     due_s = f" (due {str(t['due_at'])[:10]})" if t.get("due_at") else ""
-                    events.append(f"{icon} {t['title'][:44]}{due_s}")
+                    events.append(f"{prefix}{t['title'][:44]}{due_s}")
                     if len(events) >= 3:
                         break
             except Exception:
@@ -1018,11 +1144,11 @@ class DesktopOverlayService:
             disk_pct = 0.0
 
         if disk_pct < 60.0:
-            disk_word, disk_icon, disk_color = "Low", "🟢", "#34d399"
+            disk_word, disk_icon, disk_color = "Low", "", "#34d399"
         elif disk_pct < 85.0:
-            disk_word, disk_icon, disk_color = "Normal", "🟠", "#f59e0b"
+            disk_word, disk_icon, disk_color = "Normal", "", "#f59e0b"
         else:
-            disk_word, disk_icon, disk_color = "High", "🔴", "#f87171"
+            disk_word, disk_icon, disk_color = "High", "", "#f87171"
 
         return {
             "media": media,
@@ -1176,24 +1302,16 @@ class DesktopOverlayService:
             ).start()
 
     def _win32_hotkey_loop(self) -> None:
-        user32 = ctypes.windll.user32
+        apis = _get_overlay_win32_apis()
+        if apis is None or _WIN32_MSG is None:
+            return
+        user32 = apis.user32
         # ID 1 = Ctrl+Alt+Space (MOD_ALT 0x0001 | MOD_CONTROL 0x0002, VK_SPACE 0x20) -> Voice Mode
         user32.RegisterHotKey(None, 1, 0x0001 | 0x0002, 0x20)
         # ID 2 = Ctrl+/ (MOD_CONTROL 0x0002, VK_OEM_2 0xBF) -> Chat Mode
         user32.RegisterHotKey(None, 2, 0x0002, 0xBF)
 
-        class _MSG(ctypes.Structure):
-            _fields_ = [
-                ("hwnd", ctypes.c_void_p),
-                ("message", ctypes.c_uint),
-                ("wParam", ctypes.c_size_t),
-                ("lParam", ctypes.c_ssize_t),
-                ("time", ctypes.c_ulong),
-                ("pt_x", ctypes.c_long),
-                ("pt_y", ctypes.c_long),
-            ]
-
-        msg = _MSG()
+        msg = _WIN32_MSG()
         try:
             while not self._stop_event.is_set():
                 if user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
@@ -1273,8 +1391,17 @@ class DesktopOverlayService:
                         QFontDatabase.addApplicationFont(str(otf_path))
                     except Exception:
                         pass
-            app.setFont(QFont("SF Pro Display", 10))
+            f_app = QFont()
+            f_app.setFamilies(["SF Pro Display", "Segoe UI Variable", "Segoe UI", "sans-serif"])
+            f_app.setPointSize(10)
+            app.setFont(f_app)
             self._qt_app = app
+            if os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen":
+                try:
+                    from services.notch_extras import warm_audio_output_devices_async
+                    warm_audio_output_devices_async()
+                except Exception:
+                    pass
             window = _create_qt_notch_window(self)
             self._qt_window = window
             window.show()
@@ -1307,6 +1434,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
         QColor,
         QCursor,
         QFont,
+        QFontMetrics,
+        QFontMetricsF,
         QImage,
         QLinearGradient,
         QPainter,
@@ -1338,6 +1467,188 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
     CANVAS_W = 920
     CANVAS_H = 540
 
+    _UI_FONT_FAMILIES = ["SF Pro Display", "Segoe UI Variable", "Segoe UI", "sans-serif"]
+
+    def _make_ui_font(
+        point_size: int | None = None,
+        weight: QFont.Weight = QFont.Weight.Normal,
+        *,
+        pixel_size: int | None = None,
+    ) -> QFont:
+        f = QFont()
+        f.setFamilies(_UI_FONT_FAMILIES)
+        if pixel_size is not None:
+            f.setPixelSize(int(pixel_size))
+        elif point_size is not None:
+            f.setPointSize(int(point_size))
+        f.setWeight(weight)
+        return f
+
+    class _ModelSwitcherPillBtn(QPushButton):
+        """Top-bar model switcher pill with custom QPainter vector icon (chip/gem/cloud) + ASCII label."""
+
+        def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+            super().__init__(text, parent)
+            self._hovered = False
+            self._model_id = ""
+            self.setFixedHeight(30)
+            self.setMinimumWidth(0)
+            self.setMaximumWidth(186)
+            self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+
+        def set_model(self, model_id: str, label: str) -> None:
+            self._model_id = (model_id or "").strip()
+            self.setText(label)
+
+        def setText(self, text: str) -> None:
+            super().setText(text)
+            self.updateGeometry()
+            self.update()
+
+        def minimumSizeHint(self) -> QSize:
+            return QSize(86, 30)
+
+        def sizeHint(self) -> QSize:
+            fm = QFontMetricsF(_make_ui_font(weight=QFont.Weight.Bold, pixel_size=11))
+            tw = fm.horizontalAdvance(self.text() or "Model")
+            return QSize(int(min(186, max(96, math.ceil(tw) + 34))), 30)
+
+        def enterEvent(self, event: Any) -> None:
+            self._hovered = True
+            self.update()
+            super().enterEvent(event)
+
+        def leaveEvent(self, event: Any) -> None:
+            self._hovered = False
+            self.update()
+            super().leaveEvent(event)
+
+        def _icon_kind(self) -> str:
+            s = f"{self._model_id} {self.text()}".lower()
+            if "gemma" in s:
+                return "gem"
+            if any(k in s for k in ("lmstudio", "lm studio", "ollama", "local", "llamacpp", "qwen", "bonsai")):
+                return "chip"
+            return "cloud"
+
+        def paintEvent(self, _event: Any) -> None:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            w, h = float(self.width()), float(self.height())
+            bg = QColor(56, 189, 248, 42) if self._hovered else QColor(255, 255, 255, 18)
+            bd = QColor(56, 189, 248, 120) if self._hovered else QColor(255, 255, 255, 36)
+            p.setPen(QPen(bd, 1.0))
+            p.setBrush(bg)
+            p.drawRoundedRect(QRectF(0.75, 0.75, w - 1.5, h - 1.5), 10.0, 10.0)
+
+            kind = self._icon_kind()
+            icx, icy = 15.5, h / 2.0
+            if kind == "chip":
+                col = QColor("#34d399")
+                p.setPen(QPen(col, 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(QRectF(icx - 3.6, icy - 3.6, 7.2, 7.2), 1.6, 1.6)
+                for off in (-1.6, 1.6):
+                    p.drawLine(QPointF(icx + off, icy - 5.4), QPointF(icx + off, icy - 3.8))
+                    p.drawLine(QPointF(icx + off, icy + 3.8), QPointF(icx + off, icy + 5.4))
+                    p.drawLine(QPointF(icx - 5.4, icy + off), QPointF(icx - 3.8, icy + off))
+                    p.drawLine(QPointF(icx + 3.8, icy + off), QPointF(icx + 5.4, icy + off))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(col)
+                p.drawEllipse(QPointF(icx, icy), 1.4, 1.4)
+            elif kind == "gem":
+                col = QColor("#c084fc")
+                p.setPen(QPen(col, 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                p.setBrush(QColor(192, 132, 252, 46))
+                poly = QPolygonF([
+                    QPointF(icx, icy - 5.2),
+                    QPointF(icx + 5.0, icy - 0.8),
+                    QPointF(icx, icy + 5.2),
+                    QPointF(icx - 5.0, icy - 0.8),
+                ])
+                p.drawPolygon(poly)
+                p.drawLine(QPointF(icx - 4.6, icy - 0.8), QPointF(icx + 4.6, icy - 0.8))
+            else:
+                col = QColor("#38bdf8")
+                spark = QPainterPath()
+                spark.moveTo(icx, icy - 5.4)
+                spark.quadTo(icx, icy, icx + 5.4, icy)
+                spark.quadTo(icx, icy, icx, icy + 5.4)
+                spark.quadTo(icx, icy, icx - 5.4, icy)
+                spark.quadTo(icx, icy, icx, icy - 5.4)
+                spark.closeSubpath()
+                p.setPen(QPen(col, 1.25))
+                p.setBrush(QColor(56, 189, 248, 70))
+                p.drawPath(spark)
+
+            f = _make_ui_font(weight=QFont.Weight.Bold, pixel_size=11)
+            fm = QFontMetricsF(f)
+            p.setFont(f)
+            p.setPen(QColor("#ffffff") if self._hovered else QColor("#cbd5e1"))
+            tx = 26.0
+            tw = max(12.0, w - tx - 8.0)
+            p.drawText(
+                QRectF(tx, 0.0, tw, h),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                fm.elidedText(self.text(), Qt.TextElideMode.ElideRight, tw),
+            )
+
+    class _AutoSeeToggleBtn(QPushButton):
+        """Circular Auto-See Screen toggle button with custom QPainter '+' or Eye vector icon (text() == '')."""
+
+        def __init__(self, parent: QWidget | None = None) -> None:
+            super().__init__("", parent)
+            self._active = False
+            self._hovered = False
+            self.setFixedSize(36, 36)
+            self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+
+        def set_active(self, active: bool) -> None:
+            self._active = bool(active)
+            self.update()
+
+        def enterEvent(self, event: Any) -> None:
+            self._hovered = True
+            self.update()
+            super().enterEvent(event)
+
+        def leaveEvent(self, event: Any) -> None:
+            self._hovered = False
+            self.update()
+            super().leaveEvent(event)
+
+        def paintEvent(self, _event: Any) -> None:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            w, h = float(self.width()), float(self.height())
+            cx, cy = w / 2.0, h / 2.0
+            p.setPen(Qt.PenStyle.NoPen)
+            if self._active:
+                p.setBrush(QColor("#34d399") if self._hovered else QColor("#10b981"))
+            else:
+                p.setBrush(QColor("#333742") if self._hovered else QColor("#262932"))
+            p.drawEllipse(QRectF(0.5, 0.5, w - 1.0, h - 1.0))
+
+            if self._active:
+                fg = QColor("#052e16")
+                p.setPen(QPen(fg, 1.75, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                eye = QPainterPath()
+                eye.moveTo(cx - 7.5, cy)
+                eye.quadTo(cx, cy - 6.2, cx + 7.5, cy)
+                eye.quadTo(cx, cy + 6.2, cx - 7.5, cy)
+                p.drawPath(eye)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(fg)
+                p.drawEllipse(QPointF(cx, cy), 2.7, 2.7)
+                p.setBrush(QColor("#10b981"))
+                p.drawEllipse(QPointF(cx - 0.8, cy - 0.8), 0.9, 0.9)
+            else:
+                p.setPen(QPen(QColor("#e2e8f0"), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.drawLine(QPointF(cx - 5.5, cy), QPointF(cx + 5.5, cy))
+                p.drawLine(QPointF(cx, cy - 5.5), QPointF(cx, cy + 5.5))
+
     class _VectorIconButton(QPushButton):
         """Spring-animated glassmorphic vector icon button (Home, Suggestions Sparkles, Waveform, Pin, Close, Mic)."""
 
@@ -1355,6 +1666,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self.active_state = False
             self.pill_white = pill_white
             self.badge_count = badge_count
+            self._btn_size = int(size)
             self._hovered = False
             self._hover_t: float = 0.0
             self.setFixedSize(size, size)
@@ -1364,6 +1676,12 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self._hover_anim.setDuration(220)
             self._hover_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
             self._hover_anim.valueChanged.connect(self._on_hover_val)
+
+        def sizeHint(self) -> QSize:
+            return QSize(self._btn_size, self._btn_size)
+
+        def minimumSizeHint(self) -> QSize:
+            return QSize(self._btn_size, self._btn_size)
 
         def _on_hover_val(self, val: Any) -> None:
             self._hover_t = float(val)
@@ -1821,7 +2139,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
             # Top numeric label ("100" / "65")
             p.setPen(QColor("#cbd5e1"))
-            f = QFont("SF Pro Display", 7, QFont.Weight.Bold)
+            f = _make_ui_font(7, QFont.Weight.Bold)
             p.setFont(f)
             pct_txt = "0" if self._muted else str(int(round(self._level * 100)))
             p.drawText(QRectF(0, 0, w, 12), Qt.AlignmentFlag.AlignCenter, pct_txt)
@@ -2056,7 +2374,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
             # Elapsed / Total mm:ss timestamps on top (just like the reference image!)
             p.setPen(QColor("#94a3b8"))
-            tf = QFont("SF Pro Display", 7, QFont.Weight.DemiBold)
+            tf = _make_ui_font(7, QFont.Weight.DemiBold)
             p.setFont(tf)
             left_txt = self._fmt_mmss(shown_pos) if dur > 0 else "0:00"
             if dur > 0 and getattr(self, "_show_remaining", False):
@@ -2197,7 +2515,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 p.setBrush(QColor(7, 8, 11, 188))
                 p.drawRect(QRectF(0.0, self.height() - bar_h, float(self.width()), bar_h))
                 p.setPen(QColor("#ffffff"))
-                p.setFont(QFont("SF Pro Display", 8, QFont.Weight.Bold))
+                p.setFont(_make_ui_font(8, QFont.Weight.Bold))
                 p.drawText(
                     QRectF(0.0, self.height() - bar_h, float(self.width()), bar_h),
                     Qt.AlignmentFlag.AlignCenter,
@@ -2472,6 +2790,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
         composio_link_ready = Signal(str, str, str)
         notification_received = Signal(str, str, str)
         shutdown_requested = Signal()
+        voice_transcribed = Signal(str)
+        audio_devices_ready = Signal(list)
 
         EXPANDED_STATES = ("dashboard", "suggestions", "chat", "voice", "tools", "lyrics", "toast", "timer_done")
 
@@ -2515,6 +2835,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self.state: str = "idle"
             self.pinned: bool = False
             self._has_messages: bool = False
+            self._chat_turns: list[tuple[str, str]] = []
 
             self.setWindowFlags(
                 Qt.WindowType.FramelessWindowHint
@@ -2525,18 +2846,28 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self.setMouseTracking(True)
             self.setAcceptDrops(True)
 
-            # Lock the OS window at a FIXED centered geometry — x NEVER moves!
-            screen = QApplication.primaryScreen()
-            sw = int(screen.geometry().width()) if screen else 1920
+            # Lock the OS window at a FIXED centered geometry on the active primary screen
             self.setFixedSize(CANVAS_W, CANVAS_H)
-            self.move((sw - CANVAS_W) // 2, 0)
+            self._reposition_to_screen()
+            app = QApplication.instance()
+            if app is not None and hasattr(app, "primaryScreenChanged"):
+                try:
+                    app.primaryScreenChanged.connect(self._on_primary_screen_changed)
+                except Exception:
+                    pass
+            scr0 = QApplication.primaryScreen()
+            if scr0 is not None and hasattr(scr0, "geometryChanged"):
+                try:
+                    scr0.geometryChanged.connect(lambda _g: self._reposition_to_screen(scr0))
+                except Exception:
+                    pass
 
             self._notch_w: float = float(self.SIZES["idle"][0])
             self._notch_h: float = float(self.SIZES["idle"][1])
 
             self._anim = QVariantAnimation(self)
             self._anim.setDuration(520)
-            self._anim.setEasingCurve(QEasingCurve.Type.OutQuint)
+            self._anim.setEasingCurve(QEasingCurve.Type.OutQuart)
             self._anim.valueChanged.connect(self._on_anim_frame)
             self._anim.finished.connect(self._on_anim_finished)
 
@@ -2554,7 +2885,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self._media_panel_expanded: bool = False
             self._media_panel_anim = QVariantAnimation(self)
             self._media_panel_anim.setDuration(580)
-            self._media_panel_anim.setEasingCurve(QEasingCurve.Type.InOutQuart)
+            self._media_panel_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
             self._media_panel_anim.valueChanged.connect(self._on_media_panel_anim)
             self._media_panel_anim.finished.connect(self._on_media_panel_anim_done)
             self._tucked_dodge: bool = False
@@ -2562,12 +2893,6 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self._vis_phase: float = 0.0
             self._art_pixmap: QPixmap | None = None
             self._art_pixmap_track: str = ""
-
-            # Adaptive App-Blending Notch Color (samples top of the active app right beside the notch)
-            self._notch_bg_rgb: list[float] = [7.0, 8.0, 11.0]
-            self._notch_target_rgb: list[float] = [7.0, 8.0, 11.0]
-            self._notch_is_light: bool = False
-            self._color_sample_ts: float = 0.0
 
             self._vis_timer = QTimer(self)
             self._vis_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -2579,6 +2904,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self.composio_link_ready.connect(self._on_composio_link_ready)
             self.notification_received.connect(self._on_notification_toast)
             self.shutdown_requested.connect(self._on_shutdown_requested)
+            self.voice_transcribed.connect(self._on_voice_transcribed)
+            self.audio_devices_ready.connect(self._show_audio_output_menu)
 
             # Live Idle Dynamic Island Extras state (Volume/Brightness HUD, Battery, Privacy, Downloads, Toast)
             _init_vol, _init_mute = self.service._audio_meter.get_master_volume()
@@ -2707,6 +3034,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
             if not just_clicked:
                 return
+            if QApplication.activePopupWidget() is not None:
+                return
             if self.pinned or self.state not in self.EXPANDED_STATES or self.state == "timer_done":
                 return
 
@@ -2721,11 +3050,45 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 self._voice_lbl.setText("Connected")
                 self._animate_to("idle", duration_ms=460)
 
+        def _reposition_to_screen(self, screen: Any = None) -> None:
+            scr = screen if (screen is not None and hasattr(screen, "geometry")) else QApplication.primaryScreen()
+            if scr is not None and hasattr(scr, "geometry"):
+                geo = scr.geometry()
+                x = int(geo.x()) + (int(geo.width()) - CANVAS_W) // 2
+                y = int(geo.y())
+            else:
+                x = (1920 - CANVAS_W) // 2
+                y = 0
+            self.move(x, y)
+
+        def _on_primary_screen_changed(self, screen: Any = None) -> None:
+            self._reposition_to_screen(screen)
+            if screen is not None and hasattr(screen, "geometryChanged"):
+                try:
+                    screen.geometryChanged.connect(lambda _g: self._reposition_to_screen(screen))
+                except Exception:
+                    pass
+
         def _on_shutdown_requested(self) -> None:
             try:
-                self._outside_click_timer.stop()
-                self._anim.stop()
-                self._fade_anim.stop()
+                for t_attr in ("_outside_click_timer", "_vis_timer", "_dash_timer", "_toast_timer"):
+                    tmr = getattr(self, t_attr, None)
+                    if tmr is not None:
+                        tmr.stop()
+                for a_attr in ("_anim", "_fade_anim", "_media_panel_anim"):
+                    anm = getattr(self, a_attr, None)
+                    if anm is not None:
+                        anm.stop()
+                if hasattr(self, "_tools_page"):
+                    self._tools_page.on_hidden()
+                if hasattr(self, "_timer_done_page"):
+                    self._timer_done_page.stop_alarm()
+                if self.service._mic.is_recording:
+                    self.service._mic.stop()
+                ov = getattr(self, "_active_overlay_tool", None)
+                if ov is not None:
+                    self._active_overlay_tool = None
+                    ov.close()
                 self.close()
                 app = QApplication.instance()
                 if app is not None:
@@ -2741,7 +3104,12 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
         def _update_notch_frame(self, w: float, h: float) -> None:
             self._notch_w = max(48.0, float(w))
             self._notch_h = max(2.5, float(h))
-            if getattr(self, "_tucked_dodge", False) and self.state == "idle" and h <= 6.0:
+            if (
+                getattr(self, "_tucked_dodge", False)
+                and not getattr(self, "_fading_out", False)
+                and self.state == "idle"
+                and h <= 6.0
+            ):
                 # When tucked out of the way of a browser tab, only mask the top 2 pixels (y=0..2)
                 # so the entire browser tab / title bar underneath is 100% OS click-through!
                 tuck_w = 140
@@ -2789,60 +3157,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             if t <= 0.01 and getattr(self, "_fading_out", False):
                 self._fading_out = False
                 self._content_root.hide()
+                self._update_notch_frame(self._notch_w, self._notch_h)
             self.update()
-
-        def _sample_top_app_color(self) -> None:
-            """Sample 2 pixels immediately left & right of the notch on the active app's titlebar and compute a subtle darker/lighter shade."""
-            if os.name != "nt":
-                return
-            try:
-                user32 = ctypes.windll.user32
-                gdi32 = ctypes.windll.gdi32
-                hdc = user32.GetDC(0)
-                if not hdc:
-                    return
-                try:
-                    sw = user32.GetSystemMetrics(0)
-                    cx = sw // 2
-                    offset = int(max(145, self._notch_w / 2.0 + 36))
-                    samples: list[tuple[int, int, int]] = []
-                    for dx in (-offset, offset):
-                        sx = max(0, min(sw - 1, cx + dx))
-                        col = gdi32.GetPixel(hdc, sx, 6)
-                        if col != -1 and col != 0xFFFFFFFF:
-                            samples.append((col & 0xFF, (col >> 8) & 0xFF, (col >> 16) & 0xFF))
-                finally:
-                    user32.ReleaseDC(0, hdc)
-
-                if not samples:
-                    return
-                avg_r = sum(s[0] for s in samples) / len(samples)
-                avg_g = sum(s[1] for s in samples) / len(samples)
-                avg_b = sum(s[2] for s in samples) / len(samples)
-                lum = 0.299 * avg_r + 0.587 * avg_g + 0.114 * avg_b
-
-                if lum > 145.0:
-                    # Light app titlebar (e.g. Chrome Light, Explorer, Word): use a sleek darker shade of that app's color
-                    tr = max(0.0, avg_r - 28.0)
-                    tg = max(0.0, avg_g - 28.0)
-                    tb = max(0.0, avg_b - 28.0)
-                    self._notch_is_light = True
-                elif lum > 42.0:
-                    # Mid-tone / dark-grey app titlebar (e.g. Discord, VS Code, Chrome Dark): slightly darker shade
-                    tr = max(8.0, avg_r * 0.72)
-                    tg = max(8.0, avg_g * 0.72)
-                    tb = max(10.0, avg_b * 0.72)
-                    self._notch_is_light = False
-                else:
-                    # Pitch-black / OLED dark app titlebar (e.g. Spotify, Dark Terminal): slightly lighter elevated charcoal shade
-                    tr = min(255.0, avg_r + 18.0)
-                    tg = min(255.0, avg_g + 19.0)
-                    tb = min(255.0, avg_b + 23.0)
-                    self._notch_is_light = False
-
-                self._notch_target_rgb = [tr, tg, tb]
-            except Exception:
-                pass
 
         def _on_visualizer_tick(self) -> None:
             """30fps tick that syncs the Dynamic Island idle visualizer with real Windows audio output & album cover."""
@@ -2918,6 +3234,13 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self._clock_frac = clock_frac
             if clock_active != prev_clock_active:
                 self._clock_active = clock_active
+            if hasattr(self, "_tools_page") and (self.state == "tools" or clock_active != prev_clock_active):
+                self._tools_page.set_timer_state(
+                    bool(clock_active),
+                    clock_fmt,
+                    clock_sec,
+                    self.service._clock_tracker.active_label,
+                )
 
             # Fullscreen Guard: completely hide the notch during fullscreen videos, games, or F11 apps
             now_t = time.time()
@@ -3132,7 +3455,15 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 pk_l = max(0.0, min(1.0, float(self.service._audio_meter.get_peak())))
                 inflect_e = max(0.0, min(1.0, (20.0 * math.log10(pk_l) + 42.0) / 42.0)) if pk_l > 1e-4 else 0.0
                 hdr_l = f"{l_song} · {l_art}" if l_art else (l_song or "Live Lyrics")
-                self._lyrics_page.set_lyrics(hdr_l[:40], cur_ln, nxt_ln, line_prog, audio_energy=inflect_e)
+                self._lyrics_page.set_playing(is_playing)
+                self._lyrics_page.set_lyrics(
+                    hdr_l[:40],
+                    cur_ln,
+                    nxt_ln,
+                    line_prog,
+                    audio_energy=inflect_e,
+                    status=_st,
+                )
 
             # Sync Play/Pause vector glyph in Dashboard (respecting instant 0ms optimistic click override)
             if hasattr(self, "_dash_play_btn"):
@@ -3238,7 +3569,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 return "idle_privacy"
             return "idle"
 
-        def _animate_to(self, new_state: str, duration_ms: int = 540) -> None:
+        def _animate_to(self, new_state: str, duration_ms: int | None = None) -> None:
             prev_state = self.state
             if prev_state == "tools" and new_state != "tools" and hasattr(self, "_tools_page"):
                 self._tools_page.on_hidden()
@@ -3273,6 +3604,27 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             is_expanding = new_state in self.EXPANDED_STATES
             was_expanded = prev_state in self.EXPANDED_STATES
 
+            # Smooth, steady, silky easing curves everywhere (zero overshoot/bounce)
+            if new_state == "hover":
+                curve = QEasingCurve(QEasingCurve.Type.OutCubic)
+                default_dur = 300
+            elif key == "tucked":
+                curve = QEasingCurve(QEasingCurve.Type.InOutCubic)
+                default_dur = 360
+            elif new_state == "idle" and not was_expanded:
+                curve = QEasingCurve(QEasingCurve.Type.OutQuart)
+                default_dur = 360
+            elif new_state == "idle":
+                curve = QEasingCurve(QEasingCurve.Type.InOutCubic)
+                default_dur = 380
+            elif was_expanded and is_expanding:
+                curve = QEasingCurve(QEasingCurve.Type.InOutCubic)
+                default_dur = 360
+            else:
+                curve = QEasingCurve(QEasingCurve.Type.OutQuart)
+                default_dur = 400
+            eff_dur = max(1, int(duration_ms)) if duration_ms is not None else default_dur
+
             if not is_expanding:
                 if self._content_root.isVisible():
                     already_fading_out = (
@@ -3284,8 +3636,9 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                         cur_op = float(self._opacity_effect.opacity())
                         if cur_op > 0.02:
                             self._fading_out = True
-                            self._fade_anim.setEasingCurve(QEasingCurve.Type.InOutSine)
-                            self._fade_anim.setDuration(260)
+                            self._fade_anim.setEasingCurve(QEasingCurve.Type.InOutCubic)
+                            fade_out_dur = min(260, eff_dur) if duration_ms is not None else 260
+                            self._fade_anim.setDuration(max(1, fade_out_dur))
                             self._fade_anim.setStartValue(cur_op)
                             self._fade_anim.setEndValue(0.0)
                             self._fade_anim.start()
@@ -3316,26 +3669,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 self._fade_anim.setEndValue(1.0)
                 self._fade_anim.start()
 
-            # Smooth, steady, silky easing curves everywhere (zero overshoot/bounce)
             self._anim.stop()
-            if new_state == "hover":
-                curve = QEasingCurve(QEasingCurve.Type.OutCubic)
-                eff_dur = 300
-            elif key == "tucked":
-                curve = QEasingCurve(QEasingCurve.Type.InOutCubic)
-                eff_dur = 360
-            elif new_state == "idle" and not was_expanded:
-                curve = QEasingCurve(QEasingCurve.Type.OutQuart)
-                eff_dur = 360
-            elif new_state == "idle":
-                curve = QEasingCurve(QEasingCurve.Type.InOutCubic)
-                eff_dur = 380
-            elif was_expanded and is_expanding:
-                curve = QEasingCurve(QEasingCurve.Type.InOutCubic)
-                eff_dur = 360
-            else:
-                curve = QEasingCurve(QEasingCurve.Type.OutQuart)
-                eff_dur = 400
             self._anim.setDuration(eff_dur)
             self._anim.setEasingCurve(curve)
             self._anim.setStartValue(QSizeF(float(self._notch_w), float(self._notch_h)))
@@ -3348,13 +3682,19 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
         def _on_anim_finished(self) -> None:
             if self.state in self.EXPANDED_STATES:
+                self._fade_anim.stop()
+                self._fading_out = False
                 self._opacity_effect.setOpacity(1.0)
                 self._content_root.show()
                 if self.state == "chat":
                     self.activateWindow()
                     self._chat_input.setFocus()
             else:
+                self._fade_anim.stop()
+                self._fading_out = False
+                self._opacity_effect.setOpacity(0.0)
                 self._content_root.hide()
+                self._update_notch_frame(self._notch_w, self._notch_h)
 
         def _switch_stack_page(self, mode: str, opening_fresh: bool = False) -> None:
             if mode == "dashboard":
@@ -3801,9 +4141,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 elif not is_scrub_hover:
                     self._hover_media_rects = {}
                     song_text = getattr(self, "_idle_song_title", "") or "Now Playing"
-                    title_font = QFont("SF Pro Display", 8, QFont.Weight.DemiBold)
+                    title_font = _make_ui_font(8, QFont.Weight.DemiBold)
                     p.setFont(title_font)
-                    from PySide6.QtGui import QFontMetricsF
                     fm = QFontMetricsF(title_font)
                     text_w = fm.horizontalAdvance(song_text)
 
@@ -3849,7 +4188,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                     s_tot = int(dur_s)
                     ts_txt = f"{s_cur // 60}:{s_cur % 60:02d} / {s_tot // 60}:{s_tot % 60:02d}"
                     p.setPen(QColor("#e2e8f0"))
-                    p.setFont(QFont("SF Pro Display", 7, QFont.Weight.Bold))
+                    p.setFont(_make_ui_font(7, QFont.Weight.Bold))
                     p.drawText(QRectF(center_left, 1.0, center_w, nh - 9.0), Qt.AlignmentFlag.AlignCenter, ts_txt)
 
                 p.setPen(Qt.PenStyle.NoPen)
@@ -3908,13 +4247,17 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                     c_txt = getattr(self, "_clock_fmt", "")
                     if clock_hover_expanded:
                         # Expanded hovered timer zone: 'Timer' micro-label + countdown + circular X cancel button
-                        lbl_font = QFont("SF Pro Display", 8, QFont.Weight.DemiBold)
+                        lbl_txt = "Timer" if c_mode != "stopwatch" else "Watch"
+                        lbl_font = _make_ui_font(8, QFont.Weight.DemiBold)
+                        lbl_fm = QFontMetricsF(lbl_font)
+                        lbl_x = icon_cx + 9.0
+                        lbl_w = math.ceil(lbl_fm.horizontalAdvance(lbl_txt)) + 2.0
                         p.setFont(lbl_font)
                         p.setPen(QColor(255, 206, 138, 215))
                         p.drawText(
-                            QRectF(icon_cx + 9.0, 0.0, 34.0, nh),
+                            QRectF(lbl_x, 0.0, lbl_w, nh),
                             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                            "Timer" if c_mode != "stopwatch" else "Watch",
+                            lbl_txt,
                         )
 
                         btn_sz = 18.0
@@ -3923,11 +4266,13 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                         c_rect = QRectF(btn_x, btn_y, btn_sz, btn_sz)
                         self._hover_timer_cancel_rect = c_rect
 
-                        c_font = QFont("SF Pro Display", 9, QFont.Weight.Bold)
+                        cd_x = lbl_x + lbl_w + 4.0
+                        cd_w = max(12.0, btn_x - cd_x - 4.0)
+                        c_font = _make_ui_font(9, QFont.Weight.Bold)
                         p.setFont(c_font)
                         p.setPen(QColor("#ff9f0a"))
                         p.drawText(
-                            QRectF(icon_cx + 41.0, 0.0, btn_x - (icon_cx + 41.0) - 5.0, nh),
+                            QRectF(cd_x, 0.0, cd_w, nh),
                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                             c_txt,
                         )
@@ -3944,7 +4289,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                         p.drawLine(QPointF(cx_b + 3.2, cy_b - 3.2), QPointF(cx_b - 3.2, cy_b + 3.2))
                     else:
                         self._hover_timer_cancel_rect = None
-                        c_font = QFont("SF Pro Display", 8, QFont.Weight.Bold)
+                        c_font = _make_ui_font(8, QFont.Weight.Bold)
                         p.setFont(c_font)
                         p.setPen(QColor("#ff9f0a"))
                         p.drawText(
@@ -3977,13 +4322,17 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                     else:
                         _draw_timer_icon(p, icon_cx, icon_cy, 7.0, c_sec, c_frac)
 
-                    lbl_font = QFont("SF Pro Display", 10, QFont.Weight.DemiBold)
+                    lbl_txt = "Stopwatch" if c_mode == "stopwatch" else "Timer"
+                    lbl_font = _make_ui_font(10, QFont.Weight.DemiBold)
+                    lbl_fm = QFontMetricsF(lbl_font)
+                    lbl_x = left + 34.0
+                    lbl_w = math.ceil(lbl_fm.horizontalAdvance(lbl_txt)) + 2.0
                     p.setFont(lbl_font)
                     p.setPen(QColor(255, 210, 145, 230))
                     p.drawText(
-                        QRectF(left + 34.0, 0.0, 68.0, nh),
+                        QRectF(lbl_x, 0.0, lbl_w, nh),
                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                        "Stopwatch" if c_mode == "stopwatch" else "Timer",
+                        lbl_txt,
                     )
 
                     btn_sz = 20.0
@@ -3992,11 +4341,13 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                     c_rect = QRectF(btn_x, btn_y, btn_sz, btn_sz)
                     self._hover_timer_cancel_rect = c_rect
 
-                    c_font = QFont("SF Pro Display", 11, QFont.Weight.Bold)
+                    cd_x = lbl_x + lbl_w + 6.0
+                    cd_w = max(16.0, btn_x - cd_x - 6.0)
+                    c_font = _make_ui_font(11, QFont.Weight.Bold)
                     p.setFont(c_font)
                     p.setPen(QColor("#ff9f0a"))
                     p.drawText(
-                        QRectF(left + 84.0, 0.0, btn_x - (left + 84.0) - 9.0, nh),
+                        QRectF(cd_x, 0.0, cd_w, nh),
                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                         c_txt,
                     )
@@ -4020,7 +4371,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                     else:
                         _draw_timer_icon(p, icon_cx, icon_cy, 5.6, c_sec, c_frac)
 
-                    c_font = QFont("SF Pro Display", 9, QFont.Weight.Bold)
+                    c_font = _make_ui_font(9, QFont.Weight.Bold)
                     p.setFont(c_font)
                     p.setPen(QColor("#ff9f0a"))
                     p.drawText(
@@ -4037,7 +4388,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 # Crisp 'JARVIS' micro-label when actively hovering the notch (no decorative side dots)
                 if nh >= 15:
                     p.setPen(QColor(226, 232, 240, 210))
-                    font = QFont("SF Pro Display", 8, QFont.Weight.Bold)
+                    font = _make_ui_font(8, QFont.Weight.Bold)
                     font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.8)
                     p.setFont(font)
                     p.drawText(QRectF(left, 0, nw, nh), Qt.AlignmentFlag.AlignCenter, "JARVIS")
@@ -4047,7 +4398,9 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
         def _build_ui(self) -> None:
             # _content_root is manually positioned via setGeometry inside _update_notch_frame
             # so child minimum sizes NEVER force the main window to resize or shift!
-            self.setStyleSheet("QWidget { font-family: 'SF Pro Display', 'SF Pro Text', sans-serif; }")
+            self.setStyleSheet(
+                "QWidget { font-family: 'SF Pro Display', 'SF Pro Text', 'Segoe UI Variable', 'Segoe UI', sans-serif; }"
+            )
             self._content_root = QWidget(self)
             self._opacity_effect = QGraphicsOpacityEffect(self._content_root)
             self._opacity_effect.setOpacity(1.0)
@@ -4128,6 +4481,14 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self._dash_timer.start(2500)
 
         def _open_tools_hub(self, tab_idx: int = 0) -> None:
+            clock_active, _cm, clock_fmt, clock_sec, _cf = self.service._clock_tracker.current_state()
+            self._tools_page.set_timer_state(
+                bool(clock_active),
+                clock_fmt,
+                clock_sec,
+                self.service._clock_tracker.active_label,
+            )
+            self._tools_page.set_focus_mode_active(bool(getattr(self, "_focus_mode_active", False)))
             self._tools_page.select_tab(tab_idx)
             self._animate_to("tools", duration_ms=520)
 
@@ -4145,20 +4506,21 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 self.service._lyrics_tracker.request_track(art, song, duration_sec=dur)
             if hasattr(self, "_lyrics_page"):
                 self._lyrics_page.set_album_pixmap(self._art_pixmap)
+                self._lyrics_page.set_playing(bool(media.get("playing")))
             self._animate_to("lyrics", duration_ms=480)
 
         def _focus_active_media_player(self) -> None:
             """Reliably bring Spotify / Apple Music / browser media player to the foreground from ANY app (even from tray!)."""
-            if os.name != "nt":
+            apis = _get_overlay_win32_apis()
+            if apis is None or _ENUM_WINDOWS_PROC is None:
                 return
             media = self.service.get_cached_now_playing()
             src_app = str(media.get("source_app") or "").lower()
 
             def _run() -> None:
                 try:
-                    u32 = ctypes.windll.user32
-                    k32 = ctypes.windll.kernel32
-                    EnumProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+                    u32 = apis.user32
+                    k32 = apis.kernel32
                     target_hwnd = [0]
 
                     def _cb(hwnd: int, _lp: int) -> bool:
@@ -4188,7 +4550,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                             return False
                         return True
 
-                    u32.EnumWindows(EnumProc(_cb), 0)
+                    u32.EnumWindows(_ENUM_WINDOWS_PROC(_cb), 0)
                     hwnd = target_hwnd[0]
 
                     # If Spotify/Apple Music is minimized to system tray (hidden window), URI launch restores & focuses it 100%!
@@ -4228,17 +4590,27 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             threading.Thread(target=_run, daemon=True).start()
 
         def _open_audio_output_menu(self) -> None:
-            """Open a sleek borderless dark popup menu to 1-click switch Windows audio output devices."""
-            from services.notch_extras import list_audio_output_devices_sync, set_default_audio_output_sync
+            """Open a sleek borderless dark popup menu to 1-click switch Windows audio output devices without blocking UI."""
+            from services.notch_extras import get_cached_audio_output_devices, list_audio_output_devices_async
+
+            self._pending_audio_menu_pos = QCursor.pos()
+            cached = get_cached_audio_output_devices()
+            if cached is not None:
+                self._show_audio_output_menu(cached)
+                return
+            list_audio_output_devices_async(lambda devs: self.audio_devices_ready.emit(devs))
+
+        def _show_audio_output_menu(self, devices: list[dict[str, Any]]) -> None:
+            from services.notch_extras import set_default_audio_output_sync
 
             menu = QMenu(self)
             menu.setStyleSheet(
                 "QMenu { background: #0b0d12; color: #f1f5f9; border: 1px solid rgba(255,255,255,0.14); "
-                "border-radius: 12px; padding: 6px; font-family: 'SF Pro Display', sans-serif; font-size: 11px; font-weight: 700; }"
+                "border-radius: 12px; padding: 6px; font-family: 'SF Pro Display', 'Segoe UI Variable', 'Segoe UI', sans-serif; "
+                "font-size: 11px; font-weight: 700; }"
                 "QMenu::item { padding: 6px 14px; border-radius: 8px; }"
                 "QMenu::item:selected { background: rgba(56,189,248,0.22); color: #ffffff; }"
             )
-            devices = list_audio_output_devices_sync()
             if not devices:
                 act = menu.addAction("No playback devices found")
                 act.setEnabled(False)
@@ -4252,7 +4624,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                             target=set_default_audio_output_sync, args=(d,), daemon=True
                         ).start()
                     )
-            menu.exec(QCursor.pos())
+            pos = getattr(self, "_pending_audio_menu_pos", None) or QCursor.pos()
+            menu.exec(pos)
 
         def _on_ask_jarvis_file(self, file_path: str) -> None:
             """Open JARVIS Quick Chat and immediately analyze a file dropped onto the Ask JARVIS zone."""
@@ -4263,13 +4636,19 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
         def _on_start_quick_timer(self, seconds: int, label: str) -> None:
             self.service._clock_tracker.start_quick_timer(seconds, label)
+            if hasattr(self, "_tools_page"):
+                m, s = divmod(max(0, int(seconds)), 60)
+                self._tools_page.set_timer_state(True, f"{m:02d}:{s:02d}", float(seconds), label)
             self._animate_to("idle", duration_ms=480)
 
         def _on_stop_quick_timer(self) -> None:
-            self.service._clock_tracker.stop_quick_timer()
+            self.service._clock_tracker.stop_active_timer()
             self._clock_active = False
             self._clock_fmt = ""
             self._focus_mode_active = False
+            if hasattr(self, "_tools_page"):
+                self._tools_page.set_timer_state(False)
+                self._tools_page.set_focus_mode_active(False)
             self._hover_timer_cancel_rect = None
             self._hover_timer_cancel_hit = False
             self.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
@@ -4279,25 +4658,38 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             """Collapse the notch and open the fullscreen zoomed Eyedropper Color Picker."""
             self._animate_to("idle", duration_ms=260)
             def _open() -> None:
+                if not self.isVisible():
+                    return
                 ov = _EXTRAS["ScreenColorPickerOverlay"]()
+                ov.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
                 self._active_overlay_tool = ov
                 def _picked(hx: str) -> None:
                     self._active_overlay_tool = None
                     self._color_hex = hx
                     self._color_until = time.time() + 2.6
                     self._animate_to("idle", duration_ms=340)
+                    ov.deleteLater()
+                def _cancelled() -> None:
+                    self._active_overlay_tool = None
+                    ov.deleteLater()
                 ov.color_picked.connect(_picked)
-                ov.cancelled.connect(lambda: setattr(self, "_active_overlay_tool", None))
-                ov.show()
-                ov.raise_()
-                ov.activateWindow()
+                ov.cancelled.connect(_cancelled)
+                if hasattr(ov, "start_capture"):
+                    ov.start_capture(show=True)
+                else:
+                    ov.show()
+                    ov.raise_()
+                    ov.activateWindow()
             QTimer.singleShot(280, _open)
 
         def _launch_screen_snip(self) -> None:
             """Collapse the notch and open drag-to-snip overlay -> copies to clipboard & asks JARVIS Vision."""
             self._animate_to("idle", duration_ms=260)
             def _open() -> None:
+                if not self.isVisible():
+                    return
                 ov = _EXTRAS["ScreenSnipOverlay"]()
+                ov.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
                 self._active_overlay_tool = ov
                 def _snipped(jpg_bytes: bytes) -> None:
                     self._active_overlay_tool = None
@@ -4308,11 +4700,18 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                         extra_media_bytes=jpg_bytes,
                         extra_mime_type="image/jpeg",
                     )
+                    ov.deleteLater()
+                def _cancelled() -> None:
+                    self._active_overlay_tool = None
+                    ov.deleteLater()
                 ov.region_snipped.connect(_snipped)
-                ov.cancelled.connect(lambda: setattr(self, "_active_overlay_tool", None))
-                ov.show()
-                ov.raise_()
-                ov.activateWindow()
+                ov.cancelled.connect(_cancelled)
+                if hasattr(ov, "start_capture"):
+                    ov.start_capture(show=True)
+                else:
+                    ov.show()
+                    ov.raise_()
+                    ov.activateWindow()
             QTimer.singleShot(280, _open)
 
         def _toggle_focus_mode(self) -> None:
@@ -4324,12 +4723,18 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             else:
                 self._focus_mode_active = True
                 self.service._clock_tracker.start_quick_timer(25 * 60, "Focus Mode")
+                if hasattr(self, "_tools_page"):
+                    self._tools_page.set_focus_mode_active(True)
+                    self._tools_page.set_timer_state(True, "25:00", 25 * 60, "Focus Mode")
                 self._animate_to("idle", duration_ms=380)
 
         def _on_timer_finished_takeover(self, label: str = "Timer") -> None:
             """Grow the notch vertically & horizontally into the Timer Finished alarm takeover."""
             self._last_finished_timer_lbl = label or "Timer"
             self._focus_mode_active = False
+            if hasattr(self, "_tools_page"):
+                self._tools_page.set_focus_mode_active(False)
+                self._tools_page.set_timer_state(False)
             if getattr(self, "_fullscreen_hidden", False):
                 return
             self._timer_done_page.start_alarm(self._last_finished_timer_lbl)
@@ -4342,6 +4747,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
         def _on_timer_done_more_time(self) -> None:
             self._timer_done_page.stop_alarm()
             self.service._clock_tracker.start_quick_timer(60, "+1m Extra")
+            if hasattr(self, "_tools_page"):
+                self._tools_page.set_timer_state(True, "01:00", 60.0, "+1m Extra")
             self._animate_to("idle", duration_ms=380)
 
         def _on_notification_toast(self, title: str, body: str, source: str = "JARVIS") -> None:
@@ -4378,12 +4785,12 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             """
             page = QWidget()
             outer = QVBoxLayout(page)
-            outer.setContentsMargins(6, 4, 6, 4)
+            outer.setContentsMargins(4, 4, 4, 4)
             outer.setSpacing(4)
 
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(12)
+            row.setSpacing(7)
 
             # ================= SECTION 1: NOW PLAYING (Left — magnetically slides in/out with silky animation!) =================
             self._dash_media_container = QWidget()
@@ -4461,31 +4868,34 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             # ================= SECTION 2: MONTH + WEATHER + TOP-RIGHT TIME + 7-DAY STRIP + QUICK FOCUS BAR =================
             cal_col = QVBoxLayout()
             cal_col.setSpacing(4)
-            cal_col.setContentsMargins(2, 2, 2, 0)
+            cal_col.setContentsMargins(0, 2, 0, 0)
 
             # Top row: Month + Weather on the left, Live 12-Hour Time cleanly on the TOP RIGHT!
             top_cal_row = QHBoxLayout()
-            top_cal_row.setSpacing(6)
+            top_cal_row.setSpacing(4)
 
             self._dash_month_lbl = QLabel("Nov")
+            self._dash_month_lbl.setMinimumWidth(0)
+            self._dash_month_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             self._dash_month_lbl.setStyleSheet(
                 "color: #ffffff; font-size: 18px; font-weight: 800; background: transparent;"
             )
             self._weather_badge = _EXTRAS["WeatherBadgeWidget"]()
             self._dash_clock_lbl = QLabel("10:18 PM")
+            self._dash_clock_lbl.setMinimumWidth(0)
+            self._dash_clock_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             self._dash_clock_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self._dash_clock_lbl.setStyleSheet(
                 "color: #ffffff; font-size: 14px; font-weight: 800; letter-spacing: 0.3px; background: transparent;"
             )
-            top_cal_row.addWidget(self._dash_month_lbl, alignment=Qt.AlignmentFlag.AlignVCenter)
+            top_cal_row.addWidget(self._dash_month_lbl, stretch=1, alignment=Qt.AlignmentFlag.AlignVCenter)
             top_cal_row.addWidget(self._weather_badge, alignment=Qt.AlignmentFlag.AlignVCenter)
-            top_cal_row.addStretch(1)
-            top_cal_row.addWidget(self._dash_clock_lbl, alignment=Qt.AlignmentFlag.AlignVCenter)
+            top_cal_row.addWidget(self._dash_clock_lbl, stretch=2, alignment=Qt.AlignmentFlag.AlignVCenter)
             cal_col.addLayout(top_cal_row)
 
             # 7-day calendar strip (M T W T F S S)
             week_row = QHBoxLayout()
-            week_row.setSpacing(6)
+            week_row.setSpacing(4)
             week_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._dash_week_day_lbls: list[QLabel] = []
             self._dash_week_num_lbls: list[QLabel] = []
@@ -4494,9 +4904,11 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 dc.setSpacing(1)
                 dc.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 dl = QLabel("M")
+                dl.setMinimumWidth(0)
                 dl.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 dl.setStyleSheet("color: #64748b; font-size: 8.5px; font-weight: 700; background: transparent;")
                 nl = QLabel("1")
+                nl.setMinimumWidth(0)
                 nl.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 nl.setStyleSheet("color: #e2e8f0; font-size: 11px; font-weight: 700; background: transparent;")
                 dc.addWidget(dl)
@@ -4508,7 +4920,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
             # Clean 4-pill quick bar sized cleanly for the center calendar column (zero clipping or overlap!)
             quick_row = QHBoxLayout()
-            quick_row.setSpacing(6)
+            quick_row.setSpacing(3)
             quick_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
             quick_specs = (
@@ -4521,11 +4933,12 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 qb = QPushButton(lbl)
                 qb.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
                 qb.setFixedHeight(21)
-                qb.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+                qb.setMinimumWidth(0)
+                qb.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
                 qb.setToolTip(tip)
                 qb.setStyleSheet(
                     f"QPushButton {{ background: {bg}; color: {fg}; border: none; "
-                    "border-radius: 8px; padding: 0 9px; font-size: 9.5px; font-weight: 800; }"
+                    "border-radius: 8px; padding: 0 5px; font-size: 8.5px; font-weight: 800; }"
                     f"QPushButton:hover {{ background: {bg_h}; color: #ffffff; }}"
                 )
                 qb.clicked.connect(cb)
@@ -4537,13 +4950,15 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             ev_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
             ev_row.addWidget(_CustomMiniIcon("calendar", "#93c5fd", 12))
             self._dash_event_pill = QLabel("No urgent events today")
+            self._dash_event_pill.setMinimumWidth(0)
+            self._dash_event_pill.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             self._dash_event_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._dash_event_pill.setStyleSheet(
                 "color: #93c5fd; font-size: 10px; font-weight: 700; background: transparent;"
             )
-            ev_row.addWidget(self._dash_event_pill)
+            ev_row.addWidget(self._dash_event_pill, stretch=1)
             cal_col.addLayout(ev_row)
-            row.addLayout(cal_col)
+            row.addLayout(cal_col, stretch=1)
 
             # Vertical hairline divider 2
             div2 = QFrame()
@@ -4554,38 +4969,39 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             # ================= SECTION 3: SYSTEM MONITOR (CPU / RAM / DISK BARS + WORDS + CUSTOM VECTOR ICONS) =================
             sys_col = QVBoxLayout()
             sys_col.setSpacing(6)
-            sys_col.setContentsMargins(2, 4, 2, 2)
+            sys_col.setContentsMargins(0, 4, 0, 2)
 
             sys_hdr_row = QHBoxLayout()
-            sys_hdr_row.setSpacing(5)
+            sys_hdr_row.setSpacing(4)
             sys_hdr_row.addWidget(_CustomMiniIcon("monitor", "#93c5fd", 13))
             sys_title = QLabel("System Monitor")
+            sys_title.setMinimumWidth(0)
+            sys_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             sys_title.setStyleSheet("color: #f8fafc; font-size: 11px; font-weight: 800; background: transparent;")
             self._dash_health_badge = QLabel("GOOD")
             self._dash_health_badge.setStyleSheet(
                 "background: rgba(34, 197, 94, 0.22); color: #4ade80; "
                 "border-radius: 5px; padding: 1px 6px; font-size: 9px; font-weight: 800;"
             )
-            sys_hdr_row.addWidget(sys_title)
-            sys_hdr_row.addStretch(1)
+            sys_hdr_row.addWidget(sys_title, stretch=1)
             sys_hdr_row.addWidget(self._dash_health_badge)
             sys_col.addLayout(sys_hdr_row)
 
             def _make_metric_row(icon_kind: str, name: str, bar_color: str) -> tuple[QHBoxLayout, QFrame, QLabel]:
                 mr = QHBoxLayout()
-                mr.setSpacing(6)
+                mr.setSpacing(5)
                 mr.addWidget(_CustomMiniIcon(icon_kind, bar_color, 13))
                 lbl = QLabel(name)
-                lbl.setFixedWidth(32)
+                lbl.setFixedWidth(30)
                 lbl.setStyleSheet("color: #cbd5e1; font-size: 10px; font-weight: 700; background: transparent;")
                 track = QFrame()
-                track.setFixedSize(76, 5)
+                track.setFixedSize(56, 5)
                 track.setStyleSheet("background: rgba(255,255,255,0.12); border-radius: 2.5px;")
                 fill = QFrame(track)
-                fill.setGeometry(0, 0, 24, 5)
+                fill.setGeometry(0, 0, 18, 5)
                 fill.setStyleSheet(f"background: {bar_color}; border-radius: 2.5px;")
                 word_lbl = QLabel("Low")
-                word_lbl.setFixedWidth(44)
+                word_lbl.setFixedWidth(36)
                 word_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 word_lbl.setStyleSheet(f"color: {bar_color}; font-size: 10px; font-weight: 800; background: transparent;")
                 mr.addWidget(lbl)
@@ -4608,30 +5024,30 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             row.addWidget(self._vol_slider, alignment=Qt.AlignmentFlag.AlignVCenter)
 
             right_grid = QVBoxLayout()
-            right_grid.setSpacing(5)
+            right_grid.setSpacing(4)
             right_grid.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
-            btn_jarvis = _VectorIconButton("chat", "Open JARVIS AI Quick Chat", size=28)
+            btn_jarvis = _VectorIconButton("chat", "Open JARVIS AI Quick Chat", size=26)
             btn_jarvis.clicked.connect(lambda: self._animate_to("chat", duration_ms=460))
-            btn_wave = _VectorIconButton("waveform", "Live Voice Cloud Orb Mode", size=28)
+            btn_wave = _VectorIconButton("waveform", "Live Voice Cloud Orb Mode", size=26)
             btn_wave.clicked.connect(self._enter_voice_mode)
-            btn_tools = _VectorIconButton("tools", "Utility Hub: File Shelf, Clipboard, Mirror & Quick Timer", size=28)
+            btn_tools = _VectorIconButton("tools", "Utility Hub: File Shelf, Clipboard, Mirror & Quick Timer", size=26)
             btn_tools.clicked.connect(lambda: self._open_tools_hub(0))
 
-            btn_conn = _VectorIconButton("connections", "Composio App Connections Hub", size=28)
+            btn_conn = _VectorIconButton("connections", "Composio App Connections Hub", size=26)
             btn_conn.clicked.connect(lambda: self._animate_to("suggestions", duration_ms=460))
-            self._pin_btn_dash = _VectorIconButton("pin", "Pin Notch Open", size=28)
+            self._pin_btn_dash = _VectorIconButton("pin", "Pin Notch Open", size=26)
             self._pin_btn_dash.clicked.connect(self._toggle_pin)
-            btn_close_dash = _VectorIconButton("close", "Collapse Notch (Esc)", size=28)
+            btn_close_dash = _VectorIconButton("close", "Collapse Notch (Esc)", size=26)
             btn_close_dash.clicked.connect(lambda: self._animate_to("idle", duration_ms=460))
 
             top_r_btns = QHBoxLayout()
-            top_r_btns.setSpacing(5)
+            top_r_btns.setSpacing(4)
             top_r_btns.addWidget(btn_jarvis)
             top_r_btns.addWidget(btn_wave)
             top_r_btns.addWidget(btn_tools)
             bot_r_btns = QHBoxLayout()
-            bot_r_btns.setSpacing(5)
+            bot_r_btns.setSpacing(4)
             bot_r_btns.addWidget(btn_conn)
             bot_r_btns.addWidget(self._pin_btn_dash)
             bot_r_btns.addWidget(btn_close_dash)
@@ -4705,6 +5121,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 new_playing = not bool(self._dash_play_btn.is_playing)
                 self._dash_play_btn.is_playing = new_playing
                 self._dash_play_btn.update()
+                if hasattr(self, "_lyrics_page"):
+                    self._lyrics_page.set_playing(new_playing)
                 self._play_btn_optimistic_until = time.time() + 1.8
                 with self.service._media_timeline._lock:
                     if not new_playing and self.service._media_timeline._playing:
@@ -4734,15 +5152,10 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 artist_part, song_part = (p.strip() for p in raw_track.split(" - ", 1))
             else:
                 song_part, artist_part = raw_track.strip() or "Playing", source
-            from PySide6.QtGui import QFontMetrics
-            song_font = QFont("SF Pro Display")
-            song_font.setPixelSize(13)
-            song_font.setWeight(QFont.Weight.ExtraBold)
+            song_font = _make_ui_font(weight=QFont.Weight.ExtraBold, pixel_size=13)
             elided_song = QFontMetrics(song_font).elidedText(song_part, Qt.TextElideMode.ElideRight, 122)
 
-            art_font = QFont("SF Pro Display")
-            art_font.setPixelSize(11)
-            art_font.setWeight(QFont.Weight.DemiBold)
+            art_font = _make_ui_font(weight=QFont.Weight.DemiBold, pixel_size=11)
             elided_artist = QFontMetrics(art_font).elidedText(artist_part, Qt.TextElideMode.ElideRight, 122)
 
             self._dash_media_track.setText(elided_song)
@@ -4832,9 +5245,9 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 )
 
             # System Monitor: progress bars + Words (Low / Normal / High)
-            cpu_w = max(6, int(76.0 * min(1.0, float(snap.get("cpu_pct", 10.0)) / 100.0)))
-            ram_w = max(6, int(76.0 * min(1.0, float(snap.get("ram_pct", 50.0)) / 100.0)))
-            dsk_w = max(6, int(76.0 * min(1.0, float(snap.get("disk_pct", 40.0)) / 100.0)))
+            cpu_w = max(6, int(56.0 * min(1.0, float(snap.get("cpu_pct", 10.0)) / 100.0)))
+            ram_w = max(6, int(56.0 * min(1.0, float(snap.get("ram_pct", 50.0)) / 100.0)))
+            dsk_w = max(6, int(56.0 * min(1.0, float(snap.get("disk_pct", 40.0)) / 100.0)))
 
             self._dash_cpu_bar.setFixedWidth(cpu_w)
             self._dash_cpu_bar.setStyleSheet(f"background: {snap['cpu_color']}; border-radius: 2.5px;")
@@ -4861,7 +5274,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
             events = snap.get("events") or []
             if events:
-                ev_str = re.sub(r"^[📅⏰🔥📌✨\s]+", "", str(events[0])).strip()
+                ev_str = re.sub(r"^[\U0001F300-\U0001FAFF\u2600-\u27BF\u2300-\u23FF\uFE0F\u200D\s]+", "", str(events[0])).strip()
                 if len(ev_str) > 32:
                     ev_str = ev_str[:30] + "…"
                 self._dash_event_pill.setText(ev_str)
@@ -4943,7 +5356,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             bl = QVBoxLayout(self._composio_link_banner)
             bl.setContentsMargins(12, 9, 12, 9)
             bl.setSpacing(4)
-            self._composio_banner_title = QLabel("🔗 Composio wants to connect App")
+            self._composio_banner_title = QLabel("Composio wants to connect App")
             self._composio_banner_title.setStyleSheet(
                 "color: #ffffff; font-size: 13px; font-weight: 800; border: none; background: transparent;"
             )
@@ -5022,7 +5435,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
                 text_col = QVBoxLayout()
                 text_col.setSpacing(2)
-                title_txt = f"{app['name']}  ·  ✅ Connected" if is_conn else app["name"]
+                title_txt = f"{app['name']}  ·  Connected" if is_conn else app["name"]
                 t_lbl = QLabel(title_txt)
                 t_lbl.setStyleSheet(
                     f"color: {'#6ee7b7' if is_conn else '#ffffff'}; font-size: 13px; font-weight: 700; border: none; background: transparent;"
@@ -5055,7 +5468,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
         def _on_composio_app_clicked(self, toolkit_slug: str, app_name: str = "") -> None:
             """Generate a 'Composio wants to connect (App Name)' link card right inside the Connections tab."""
             display_name = app_name or toolkit_slug.title()
-            self._composio_banner_title.setText(f"⏳ Composio wants to connect {display_name}...")
+            self._composio_banner_title.setText(f"Composio wants to connect {display_name}...")
             self._composio_banner_link.setText(
                 "<span style='color:#cbd5e1;'>Generating one-click Composio authorization link...</span>"
             )
@@ -5075,7 +5488,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
         def _on_composio_link_ready(self, app_name: str, url: str, err: str) -> None:
             if err or not url:
-                self._composio_banner_title.setText(f"⚠️ Could not create link for {app_name}")
+                self._composio_banner_title.setText(f"Could not create link for {app_name}")
                 self._composio_banner_link.setText(
                     f"<span style='color:#fca5a5;'>{html.escape(err or 'No redirect URL returned')}</span>"
                 )
@@ -5084,12 +5497,20 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
             esc_url = html.escape(url)
             esc_name = html.escape(app_name)
-            self._composio_banner_title.setText(f"🔗 Composio wants to connect {app_name}")
+            self._composio_banner_title.setText(f"Composio wants to connect {app_name}")
             self._composio_banner_link.setText(
                 f"<a href='{esc_url}' style='color:#38bdf8;font-weight:800;text-decoration:underline;'>"
                 f"Click here: Composio wants to connect {esc_name} ↗</a>"
             )
             self._composio_link_banner.show()
+
+        def _sync_sugg_nav_buttons(self, count: int) -> None:
+            c = max(0, int(count))
+            for attr in ("_sugg_nav_btn_page0", "_sugg_nav_btn_chat"):
+                btn = getattr(self, attr, None)
+                if btn is not None:
+                    btn.badge_count = c
+                    btn.update()
 
         def _run_suggestion(self, suggestion_id: str, prompt: str, use_see: bool) -> None:
             # Remove this suggestion from the icon badge & list immediately upon execution
@@ -5106,10 +5527,10 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             page = QWidget()
             layout = QVBoxLayout(page)
             layout.setContentsMargins(6, 2, 6, 4)
-            layout.setSpacing(10)
+            layout.setSpacing(8)
 
             top = QHBoxLayout()
-            top.setSpacing(6)
+            top.setSpacing(5)
             btn_home = _VectorIconButton("home", "PC Home Dashboard")
             btn_home.clicked.connect(lambda: self._animate_to("dashboard", duration_ms=460))
             btn_jarvis_chat = _VectorIconButton("chat", "JARVIS AI Chat")
@@ -5124,25 +5545,17 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
 
             # Live LLM Model Switcher Pill in the Notch Top Bar (Cloud Gemini/Gemma + Local LM Studio)
             self._model_cycle_list = [
-                ("lmstudio:jarvis-qwen-7b", "JARVIS Qwen 7B (Custom)"),
-                ("lmstudio:qwen3-8b", "⚡ LM Studio: Qwen3 8B"),
-                ("lmstudio:auto", "💻 LM Studio (Active Model)"),
-                ("gemma-4-26b-a4b-it", "🧠 Gemma 4 26B"),
-                ("gemini-3.5-flash-lite", "⚡ Gemini 3.5 Lite"),
-                ("gemini-3.8-flash", "☁️ Gemini 3.8"),
-                ("lmstudio:bonsai-27b", "🌿 LM Studio: Bonsai 27B"),
+                ("lmstudio:jarvis-qwen-7b", "JARVIS Qwen 7B"),
+                ("lmstudio:qwen3-8b", "LM Studio: Qwen3 8B"),
+                ("lmstudio:auto", "LM Studio (Active)"),
+                ("gemma-4-26b-a4b-it", "Gemma 4 26B"),
+                ("gemini-3.5-flash-lite", "Gemini 3.5 Lite"),
+                ("gemini-3.8-flash", "Gemini 3.8"),
+                ("lmstudio:bonsai-27b", "LM Studio: Bonsai 27B"),
             ]
-            self._model_pill_btn = QPushButton(self._current_model_label())
-            self._model_pill_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            self._model_pill_btn.setFixedHeight(30)
-            self._model_pill_btn.setToolTip("Click to switch active LLM model (Cloud Gemini/Gemma or Local Ollama)")
-            self._model_pill_btn.setStyleSheet(
-                "QPushButton { background: rgba(255,255,255,0.07); color: #cbd5e1; "
-                "border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; "
-                "padding: 0 11px; font-size: 11px; font-weight: 700; }"
-                "QPushButton:hover { background: rgba(56,189,248,0.16); color: #ffffff; "
-                "border: 1px solid rgba(56,189,248,0.45); }"
-            )
+            self._model_pill_btn = _ModelSwitcherPillBtn(self._current_model_label())
+            self._model_pill_btn.set_model(config.LLM_MODEL or "", self._current_model_label())
+            self._model_pill_btn.setToolTip("Click to switch active LLM model (Cloud Gemini/Gemma or Local LM Studio)")
             self._model_pill_btn.clicked.connect(self._cycle_active_model)
 
             btn_wave = _VectorIconButton("waveform", "Voice Orb Mode")
@@ -5169,6 +5582,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             hero_l.setAlignment(Qt.AlignmentFlag.AlignCenter)
             hero_mascot = _WizardMascotWidget(diameter=84)
             hero_title = QLabel("Ready for a quick chat?")
+            hero_title.setMinimumWidth(0)
+            hero_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             hero_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
             hero_title.setStyleSheet("color: #ffffff; font-size: 23px; font-weight: 800;")
             hero_l.addWidget(hero_mascot, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -5176,26 +5591,64 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             layout.addWidget(self._hero_widget, stretch=1)
 
             self._chat_output = QTextBrowser()
+            self._chat_output.setMinimumWidth(0)
             self._chat_output.setOpenExternalLinks(True)
             self._chat_output.setStyleSheet(
                 "QTextBrowser { background: rgba(255, 255, 255, 0.04); color: #f1f5f9; "
                 "border: none; border-radius: 16px; "
-                "padding: 10px 12px; font-size: 13px; font-family: 'SF Pro Text', 'SF Pro Display', sans-serif; }"
+                "padding: 10px 12px; font-size: 13px; "
+                "font-family: 'SF Pro Text', 'SF Pro Display', 'Segoe UI Variable', 'Segoe UI', sans-serif; }"
             )
             self._chat_output.hide()
             layout.addWidget(self._chat_output, stretch=1)
 
-            self._approve_btn = QPushButton("✅ Approve Pending Action")
+            chat_actions_row = QHBoxLayout()
+            chat_actions_row.setContentsMargins(2, 0, 2, 0)
+            chat_actions_row.setSpacing(6)
+
+            self._copy_chat_btn = QPushButton("Copy")
+            self._copy_chat_btn.setMinimumWidth(0)
+            self._copy_chat_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            self._copy_chat_btn.setFixedHeight(26)
+            self._copy_chat_btn.setToolTip("Copy full chat conversation to clipboard")
+            self._copy_chat_btn.setStyleSheet(
+                "QPushButton { background: rgba(56,189,248,0.16); color: #7dd3fc; border: none; "
+                "border-radius: 11px; font-size: 11px; font-weight: 700; padding: 0 11px; }"
+                "QPushButton:hover { background: rgba(56,189,248,0.28); color: #ffffff; }"
+            )
+            self._copy_chat_btn.clicked.connect(self._copy_chat_history)
+            self._copy_chat_btn.hide()
+
+            self._clear_chat_btn = QPushButton("Clear")
+            self._clear_chat_btn.setMinimumWidth(0)
+            self._clear_chat_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            self._clear_chat_btn.setFixedHeight(26)
+            self._clear_chat_btn.setToolTip("Clear chat history")
+            self._clear_chat_btn.setStyleSheet(
+                "QPushButton { background: rgba(248,113,113,0.14); color: #fca5a5; border: none; "
+                "border-radius: 11px; font-size: 11px; font-weight: 700; padding: 0 11px; }"
+                "QPushButton:hover { background: rgba(248,113,113,0.28); color: #ffffff; }"
+            )
+            self._clear_chat_btn.clicked.connect(self._clear_chat_history)
+            self._clear_chat_btn.hide()
+
+            self._approve_btn = QPushButton("Approve Pending Action")
+            self._approve_btn.setMinimumWidth(0)
             self._approve_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            self._approve_btn.setFixedHeight(30)
+            self._approve_btn.setFixedHeight(28)
             self._approve_btn.setStyleSheet(
                 "QPushButton { background: #10b981; color: #052e16; border: none; "
-                "border-radius: 15px; font-size: 12px; font-weight: 800; padding: 0 16px; }"
+                "border-radius: 14px; font-size: 11.5px; font-weight: 800; padding: 0 14px; }"
                 "QPushButton:hover { background: #34d399; }"
             )
             self._approve_btn.clicked.connect(self._on_approve_clicked)
             self._approve_btn.hide()
-            layout.addWidget(self._approve_btn, alignment=Qt.AlignmentFlag.AlignRight)
+
+            chat_actions_row.addWidget(self._copy_chat_btn)
+            chat_actions_row.addWidget(self._clear_chat_btn)
+            chat_actions_row.addStretch(1)
+            chat_actions_row.addWidget(self._approve_btn)
+            layout.addLayout(chat_actions_row)
 
             # Stadium Input Pill (clean borderless dark surface)
             pill_bar = QFrame()
@@ -5207,15 +5660,14 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             pl.setContentsMargins(8, 6, 8, 6)
             pl.setSpacing(10)
 
-            self._plus_btn = QPushButton("+")
-            self._plus_btn.setFixedSize(36, 36)
-            self._plus_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            self._plus_btn = _AutoSeeToggleBtn()
             self._plus_btn.setToolTip("Toggle Auto-See Screen (attach live monitor screenshot)")
             self._plus_btn.clicked.connect(self._toggle_auto_see)
             self._sync_plus_btn_style()
             pl.addWidget(self._plus_btn)
 
             self._chat_input = QLineEdit()
+            self._chat_input.setMinimumWidth(80)
             self._chat_input.setPlaceholderText("Ask Jarvis anything")
             self._chat_input.setStyleSheet(
                 "QLineEdit { background: transparent; color: #ffffff; border: none; "
@@ -5263,9 +5715,9 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             for m_id, lbl in getattr(self, "_model_cycle_list", []):
                 if m_id == cur:
                     return lbl
-            if cur.lower().startswith(("ollama:", "local:")):
-                return f"💻 {cur.split(':', 1)[1][:14]}"
-            return f"🧠 {cur[:15]}"
+            if cur.lower().startswith(("lmstudio:", "ollama:", "local:", "llamacpp:")):
+                return f"Local: {cur.split(':', 1)[1][:14]}"
+            return cur[:18]
 
         def _cycle_active_model(self) -> None:
             from brain.gemini import set_active_model
@@ -5277,14 +5729,31 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             except ValueError:
                 nxt = ids[0]
             set_active_model(nxt)
-            self._model_pill_btn.setText(self._current_model_label())
+            self._model_pill_btn.set_model(nxt, self._current_model_label())
 
         def _reset_to_chat_hero(self) -> None:
             self._has_messages = False
+            self._chat_turns.clear()
+            self._chat_output.clear()
             self._chat_output.hide()
+            self._copy_chat_btn.hide()
+            self._clear_chat_btn.hide()
             self._approve_btn.hide()
             self._hero_widget.show()
             self._animate_to("chat", duration_ms=420)
+
+        def _copy_chat_history(self) -> None:
+            cb = QApplication.clipboard()
+            if cb is None:
+                return
+            if self._chat_turns:
+                txt = "\n\n".join(f"YOU: {q}\nJARVIS: {r}" for q, r in self._chat_turns)
+            else:
+                txt = self._chat_output.toPlainText()
+            cb.setText(txt)
+
+        def _clear_chat_history(self) -> None:
+            self._reset_to_chat_hero()
 
         def _toggle_pin(self) -> None:
             self.pinned = not self.pinned
@@ -5301,19 +5770,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self._sync_plus_btn_style()
 
         def _sync_plus_btn_style(self) -> None:
-            if self.service.auto_see_screen:
-                self._plus_btn.setText("👁")
-                self._plus_btn.setStyleSheet(
-                    "QPushButton { background: #10b981; color: #052e16; border: none; "
-                    "border-radius: 18px; font-size: 15px; font-weight: 800; }"
-                )
-            else:
-                self._plus_btn.setText("+")
-                self._plus_btn.setStyleSheet(
-                    "QPushButton { background: #262932; color: #e2e8f0; border: none; "
-                    "border-radius: 18px; font-size: 20px; font-weight: 400; }"
-                    "QPushButton:hover { background: #333742; }"
-                )
+            self._plus_btn.set_active(bool(self.service.auto_see_screen))
 
         def _on_enter_pressed(self) -> None:
             if self.service._busy:
@@ -5323,6 +5780,11 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 return
             self._chat_input.clear()
             self._submit_prompt(q, speak_reply=False)
+
+        def _scroll_chat_to_bottom(self) -> None:
+            sb = self._chat_output.verticalScrollBar()
+            if sb is not None:
+                sb.setValue(sb.maximum())
 
         def _submit_prompt(
             self,
@@ -5337,10 +5799,13 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 self._has_messages = True
                 self._hero_widget.hide()
                 self._chat_output.show()
+                self._copy_chat_btn.show()
+                self._clear_chat_btn.show()
                 self._animate_to("chat", duration_ms=220)
 
             see_now = self.service.auto_see_screen
-            self._chat_output.setHtml(_format_reply_html(query, "", thinking=True))
+            self._chat_output.setHtml(_format_chat_turns_html(self._chat_turns, pending_query=query))
+            self._scroll_chat_to_bottom()
             self._approve_btn.hide()
 
             def _worker() -> None:
@@ -5362,7 +5827,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                     self.reply_ready.emit(
                         query,
                         "LM Studio is still generating tokens (took longer than 180s). "
-                        "Tip: Use Qwen3-8B (non-VL) or click the green 👁 icon on the left of the input bar to turn off Auto-See Screen.",
+                        "Tip: Use Qwen3-8B (non-VL) or click the green Eye icon on the left of the input bar to turn off Auto-See Screen.",
                     )
                 except Exception as exc:
                     self.reply_ready.emit(query, f"Error: {type(exc).__name__}: {exc}")
@@ -5376,9 +5841,16 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 self._orb.active_pulse = False
                 self._voice_lbl.setText("Connected")
                 self._animate_to("chat", duration_ms=240)
+            self._has_messages = True
+            self._chat_turns.append((query, reply))
+            if len(self._chat_turns) > 50:
+                self._chat_turns = self._chat_turns[-50:]
             self._hero_widget.hide()
             self._chat_output.show()
-            self._chat_output.setHtml(_format_reply_html(query, reply, thinking=False))
+            self._copy_chat_btn.show()
+            self._clear_chat_btn.show()
+            self._chat_output.setHtml(_format_chat_turns_html(self._chat_turns))
+            self._scroll_chat_to_bottom()
             self._chat_input.setFocus()
             if self.service._pending_token:
                 self._approve_btn.show()
@@ -5390,7 +5862,8 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                 return
             self.service._busy = True
             self._approve_btn.hide()
-            self._chat_output.setHtml(_format_reply_html("Approve action", "", thinking=True))
+            self._chat_output.setHtml(_format_chat_turns_html(self._chat_turns, pending_query="Approve action"))
+            self._scroll_chat_to_bottom()
 
             def _worker() -> None:
                 try:
@@ -5398,7 +5871,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                     res = asyncio.run_coroutine_threadsafe(
                         self.service.approve_pending_async(), loop
                     ).result(timeout=45.0)
-                    self.reply_ready.emit("Approve action", f"✅ Confirmed:\n{res}")
+                    self.reply_ready.emit("Approve action", f"Confirmed:\n{res}")
                 except Exception as exc:
                     self.reply_ready.emit("Approve action", f"Confirmation error: {exc}")
                 finally:
@@ -5410,7 +5883,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self._animate_to("voice", duration_ms=480)
             self._voice_lbl.setText("Connected")
             self._orb.active_pulse = False
-            QTimer.singleShot(480, self._toggle_voice_recording)
+            QTimer.singleShot(480, lambda: self._toggle_voice_recording() if self.state == "voice" else None)
 
         def _exit_voice_mode(self) -> None:
             if self.service._mic.is_recording:
@@ -5418,6 +5891,9 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
             self._orb.active_pulse = False
             self._voice_lbl.setText("Connected")
             self._animate_to("chat", duration_ms=460)
+
+        def _on_voice_transcribed(self, heard: str) -> None:
+            self._submit_prompt(heard, speak_reply=True)
 
         def _toggle_voice_recording(self) -> None:
             if self.service._busy:
@@ -5456,7 +5932,7 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                     if not heard:
                         self.reply_ready.emit("(Voice)", "I didn't catch anything in that recording.")
                         return
-                    self._submit_prompt(heard, speak_reply=True)
+                    self.voice_transcribed.emit(heard)
                 except Exception as exc:
                     self.service._busy = False
                     self.reply_ready.emit("(Voice)", f"Voice transcription failed: {exc}")
