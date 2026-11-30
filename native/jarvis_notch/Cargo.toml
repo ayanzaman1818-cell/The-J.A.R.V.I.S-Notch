@@ -1,0 +1,18 @@
+[package]
+name = "jarvis_notch"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "jarvis-notch"
+path = "src/main.rs"
+
+[dependencies]
+jarvis_core = { path = "../jarvis_core" }
+tiny-skia = "0.11"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }
