@@ -82,6 +82,7 @@ LLM_FALLBACK_MODEL: str = env("LLM_FALLBACK_MODEL", "gemini-3.5-flash-lite")
 # Prefix any model with "lmstudio:" or "local:" (e.g. LLM_MODEL=lmstudio:bonsai-27b)
 LOCAL_LLM_BASE_URL: str = env("LOCAL_LLM_BASE_URL", "http://127.0.0.1:1234/v1")
 LOCAL_LLM_API_KEY: str = env("LOCAL_LLM_API_KEY", "lm-studio")
+LOCAL_LLM_MAX_TOKENS: int = env_int("LOCAL_LLM_MAX_TOKENS", 384)
 
 LLM_TIMEOUT_SECONDS: int = max(5, env_int("LLM_TIMEOUT_SECONDS", 30))
 # When a fallback model exists, give the primary this long before switching over.

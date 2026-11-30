@@ -449,43 +449,60 @@ class _LocalChatResponse:
         self.candidates: list[Any] = []
 
 
-def _local_system_prompt(query: str = "", user_id: int | None = None) -> str:
-    """Build a compact but live-grounded system prompt for local LM Studio models, including Second Brain & casual reading recall."""
-    from datetime import datetime
-    now = datetime.now(config.get_zoneinfo()).strftime("%A %d %B %Y, %H:%M %Z")
-    base = (
+_LOCAL_MODEL_CACHE: dict[str, tuple[float, str]] = {}
+_LOCAL_CLIENTS: dict[tuple[str, str], Any] = {}
+
+
+def _local_system_prompt_static() -> str:
+    """Static, byte-identical system prompt for local LLMs so LM Studio hits 100% KV prefix cache."""
+    return (
         f"You are J.A.R.V.I.S., an ultra-capable personal AI assistant with understated, dry British wit "
         f"(composed, eloquent, subtly deadpan — think Paul Bettany's J.A.R.V.I.S.). "
-        f"Address the user as 'Sir' in nearly every reply (as a poised British butler-AI would), "
-        f"never use generic AI filler like 'Sure! I'd be happy to help!' "
-        f"or excessive exclamation marks, and keep replies crisp with occasional dry humor. "
-        f"Current date and time: {now}. User's home location: {config.LOCATION}. "
-        "IMPORTANT: When the user asks you to perform an action (play/pause/skip music, change volume, "
-        "start a timer, set a reminder, check weather, open an app, etc.), ALWAYS call the provided tool "
-        "instead of claiming you did it in plain text. "
-        "Always prioritize live tool results, web facts, and your Second Brain notes over outdated memory."
+        f"Address the user as 'Sir' in nearly every reply, never use generic AI filler like "
+        f"'Sure! I'd be happy to help!' or excessive exclamation marks, and keep replies crisp and concise. "
+        f"User's home location: {config.LOCATION}. "
+        "When the user asks for an action (music, volume, timer, reminder, weather, app launch, etc.), "
+        "call the provided tool instead of claiming you did it in plain text. "
+        "Prioritize live tool results, web facts, and Second Brain notes over outdated memory."
     )
-    extra_blocks: list[str] = []
+
+
+def _local_dynamic_context(query: str = "", user_id: int | None = None) -> str:
+    """Lightweight per-turn context appended to the latest user message (never invalidates system KV cache)."""
+    from datetime import datetime
+    now = datetime.now(config.get_zoneinfo()).strftime("%a %d %b %Y, %H:%M")
+    parts: list[str] = [f"[Now: {now}]"]
     try:
-        from tools.knowledge import quick_knowledge_context
-        uid = user_id or config.OWNER_ID
-        if query:
-            matched_notes = quick_knowledge_context(query, user_id=uid, limit=2)
+        q = (query or "").strip()
+        if len(q) >= 12:
+            from tools.knowledge import quick_knowledge_context
+            uid = user_id or config.OWNER_ID
+            matched_notes = quick_knowledge_context(q, user_id=uid, limit=2)
             if matched_notes:
-                extra_blocks.append(f"Relevant notes from your Second Brain:\n{matched_notes}")
-        # Also include the 2 most recent Casual Reading world-knowledge cards so Qwen stays naturally well-read
+                parts.append(f"[Second Brain notes:\n{matched_notes[:500]}]")
+    except Exception:
+        pass
+    return "\n".join(parts)
+
+
+def _local_system_prompt(query: str = "", user_id: int | None = None) -> str:
+    """Backward-compatible helper returning static prompt + dynamic context + recent casual-reading recall."""
+    parts: list[str] = [_local_system_prompt_static()]
+    dyn = _local_dynamic_context(query=query, user_id=user_id)
+    if dyn:
+        parts.append(dyn)
+    try:
+        uid = user_id or config.OWNER_ID
         recent_reads = db.list_knowledge_notes(limit=2, tag="casual-reading", user_id=uid)
         if recent_reads:
             read_lines = [
-                f"- {n['title']}: {str(n.get('content', '')).replace(chr(10), ' ')[:280]}"
+                f"- {n['title']}: {str(n.get('content', '')).replace(chr(10), ' ')[:200]}"
                 for n in recent_reads
             ]
-            extra_blocks.append("Recent books/articles you casually read to stay current:\n" + "\n".join(read_lines))
+            parts.append("Recent reading:\n" + "\n".join(read_lines))
     except Exception:
         pass
-    if extra_blocks:
-        return base + "\n\n" + "\n\n".join(extra_blocks)
-    return base
+    return "\n\n".join(parts)
 
 
 def _extract_auto_grounding_topic(user_query: str) -> str | None:
@@ -523,11 +540,13 @@ def _extract_auto_grounding_topic(user_query: str) -> str | None:
     return None
 
 
-def _select_relevant_tools_for_local(user_query: str, all_schemas: list[dict[str, Any]], max_tools: int = 8) -> list[dict[str, Any]]:
-    """Select only the most relevant tools for a local LLM query so we never blow up LM Studio's 4096-token context window."""
+def _select_relevant_tools_for_local(user_query: str, all_schemas: list[dict[str, Any]], max_tools: int = 4) -> list[dict[str, Any]]:
+    """Select only matched tools for a local LLM query. Returns [] on normal chat to skip ~400-800 tool-schema prefill tokens."""
     q = (user_query or "").lower().strip()
-    # Simple greetings or pure conversational chat don't need 99 tools stuffed into context
-    if len(q) <= 18 and any(
+    if not q:
+        return []
+    # Simple greetings or pure conversational chat never need tool schemas stuffed into context
+    if len(q) <= 24 and any(
         w == q or q.startswith(w + " ")
         for w in ("hi", "hello", "hey", "yo", "jarvis", "hey jarvis", "thanks", "thank you", "good morning", "good evening", "how are you", "who are you", "what model are you")
     ):
@@ -538,10 +557,10 @@ def _select_relevant_tools_for_local(user_query: str, all_schemas: list[dict[str
         (("time", "timer", "pomodoro", "countdown", "focus", "remind", "reminder", "alarm"), ("start_focus_timer", "set_reminder", "set_reminder_at", "list_reminders")),
         (("task", "todo", "to-do"), ("add_task", "list_tasks", "complete_task")),
         (("calendar", "schedule", "meeting", "event", "holiday"), ("calendar_today", "calendar_search", "calendar_prepare_event", "confirm_action")),
-        (("email", "gmail", "inbox", "mail", "send"), ("gmail_search", "gmail_read", "gmail_prepare_email", "confirm_action", "web_search")),
+        (("email", "gmail", "inbox", "mail", "send"), ("gmail_search", "gmail_read", "gmail_prepare_email", "confirm_action")),
         (("drive", "doc", "file"), ("drive_search", "drive_create_text_prepare", "confirm_action")),
-        (("search", "look up", "google", "news", "web", "price", "cost", "worth", "about", "latest", "release", "game", "movie"), ("web_search", "tech_news", "price_lookup", "read_page")),
-        (("screen", "monitor", "look", "seeing", "window", "click", "type", "desktop", "open", "launch", "pc", "volume", "mute", "lock", "battery", "screenshot", "clipboard"), ("see_screen", "pc_status", "pc_screenshot", "pc_launch_app", "pc_media_control", "pc_lock", "pc_clipboard_get", "pc_clipboard_set", "desktop_click", "desktop_type")),
+        (("search", "look up", "google", "news", "web", "price", "cost", "latest", "release"), ("web_search", "tech_news", "price_lookup", "read_page")),
+        (("screen", "monitor", "look", "seeing", "window", "click", "type", "desktop", "open", "launch", "pc", "volume", "mute", "lock", "battery", "screenshot", "clipboard"), ("see_screen", "pc_status", "pc_screenshot", "pc_launch_app", "pc_media_control", "pc_lock", "pc_clipboard_get", "pc_clipboard_set")),
         (("spotify", "music", "song", "play", "pause", "skip", "next", "previous", "track", "resume"), ("spotify_play", "spotify_status", "pc_media_control")),
         (("connect", "composio", "github", "notion", "slack", "discord", "trello"), ("composio_list_connections", "composio_connect_app", "composio_execute_action")),
         (("remember", "memory", "forget"), ("remember", "list_memories", "forget_memory")),
@@ -549,13 +568,15 @@ def _select_relevant_tools_for_local(user_query: str, all_schemas: list[dict[str
         (("call", "phone", "speak", "voice"), ("speak", "call_me", "jarvis_voice_clip")),
         (("yes", "confirm", "approve", "send it", "do it"), ("confirm_action",)),
     ]
-    wanted_names: list[str] = ["web_search"]
+    wanted_names: list[str] = []
     for triggers, tool_names in keywords_map:
         if any(t in q for t in triggers):
             for tn in tool_names:
                 if tn not in wanted_names:
                     wanted_names.append(tn)
 
+    if not wanted_names:
+        return []
     by_name = {s.get("function", {}).get("name"): s for s in all_schemas}
     return [by_name[n] for n in wanted_names[:max_tools] if n in by_name]
 
@@ -583,37 +604,48 @@ async def _generate_local_openai(
     api_key = getattr(config, "LOCAL_LLM_API_KEY", "lm-studio") or "lm-studio"
 
     local_timeout = max(float(timeout), 90.0)
-    client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=local_timeout, max_retries=0)
+    client_key = (base_url, api_key)
+    client = _LOCAL_CLIENTS.get(client_key)
+    if client is None:
+        client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=local_timeout, max_retries=0)
+        _LOCAL_CLIENTS[client_key] = client
 
-    # Auto-resolve the exact loaded model ID in LM Studio if needed (e.g. 'bonsai-27b' or 'auto')
-    try:
-        models_page = await asyncio.wait_for(client.models.list(), timeout=3.0)
-        loaded_ids = [
-            getattr(m, "id", "")
-            for m in (getattr(models_page, "data", None) or [])
-            if getattr(m, "id", "") and "embed" not in getattr(m, "id", "").lower()
-        ]
-        if loaded_ids:
-            hint = raw_model.lower()
-            if hint in ("auto", "default", "local-model", ""):
-                raw_model = loaded_ids[0]
-            elif raw_model not in loaded_ids:
-                tokens = [t for t in hint.replace("_", "-").split("-") if len(t) >= 3]
-                matched = next(
-                    (mid for mid in loaded_ids if hint in mid.lower() or any(t in mid.lower() for t in tokens)),
-                    None,
-                )
-                raw_model = matched or loaded_ids[0]
-    except Exception:
-        pass
+    # Auto-resolve the exact loaded model ID in LM Studio (cached for 60s to skip per-turn HTTP overhead)
+    cache_key = f"{base_url}|{raw_model}"
+    now_mono = time.monotonic()
+    cached = _LOCAL_MODEL_CACHE.get(cache_key)
+    if cached and (now_mono - cached[0]) < 60.0:
+        raw_model = cached[1]
+    else:
+        try:
+            models_page = await asyncio.wait_for(client.models.list(), timeout=3.0)
+            loaded_ids = [
+                getattr(m, "id", "")
+                for m in (getattr(models_page, "data", None) or [])
+                if getattr(m, "id", "") and "embed" not in getattr(m, "id", "").lower()
+            ]
+            if loaded_ids:
+                hint = raw_model.lower()
+                if hint in ("auto", "default", "local-model", ""):
+                    raw_model = loaded_ids[0]
+                elif raw_model not in loaded_ids:
+                    tokens = [t for t in hint.replace("_", "-").split("-") if len(t) >= 3]
+                    matched = next(
+                        (mid for mid in loaded_ids if hint in mid.lower() or any(t in mid.lower() for t in tokens)),
+                        None,
+                    )
+                    raw_model = matched or loaded_ids[0]
+                _LOCAL_MODEL_CACHE[cache_key] = (now_mono, raw_model)
+        except Exception:
+            pass
 
-    # Keep only recent conversation messages and use a compact system prompt so we fit inside LM Studio's 4096-token n_ctx
-    recent_non_sys = [m for m in messages if m.get("role") != "system"][-8:]
+    # Keep only recent conversation messages (6 turns) and a 100% STATIC system prompt so LM Studio hits KV prefix cache!
+    recent_non_sys = [m for m in messages if m.get("role") != "system"][-6:]
     latest_user_q = next(
         (str(m.get("content", "")) for m in reversed(recent_non_sys) if m.get("role") == "user"),
         "",
     )
-    sys_content = _local_system_prompt(query=latest_user_q, user_id=config.OWNER_ID)
+    sys_content = _local_system_prompt_static()
     if "qwen3" in raw_model.lower() or "qwen-3" in raw_model.lower():
         # Append /no_think for Qwen3 so it answers directly at 25-35 tok/s without a slow <think> reasoning block
         sys_content += " /no_think"
@@ -622,12 +654,14 @@ async def _generate_local_openai(
     ]
     user_query = ""
     has_tool_turn = any(m.get("role") == "tool" for m in recent_non_sys)
+    last_user_idx = -1
     for m in recent_non_sys:
         role = m.get("role", "user")
         if role == "user":
             content_str = str(m.get("content", ""))
             user_query = content_str
             oai_messages.append({"role": "user", "content": content_str})
+            last_user_idx = len(oai_messages) - 1
         elif role == "assistant":
             entry: dict[str, Any] = {"role": "assistant", "content": str(m.get("content", "") or "")}
             tcs = m.get("tool_calls") or []
@@ -639,9 +673,13 @@ async def _generate_local_openai(
                 {
                     "role": "tool",
                     "tool_call_id": str(m.get("tool_call_id", "call_1")),
-                    "content": str(m.get("content", ""))[:1500],
+                    "content": str(m.get("content", ""))[:1200],
                 }
             )
+    if last_user_idx >= 0:
+        dyn_ctx = _local_dynamic_context(query=latest_user_q, user_id=config.OWNER_ID)
+        if dyn_ctx:
+            oai_messages[last_user_idx]["content"] = f"{oai_messages[last_user_idx]['content']}\n\n{dyn_ctx}"
 
     # Automatic Live Web Grounding: if the user asks about or writes an email/summary about a real-world topic
     # and we haven't already run a tool turn, fetch live DuckDuckGo web snippets in <1s and inject them into context!
@@ -684,6 +722,7 @@ async def _generate_local_openai(
         "model": raw_model,
         "messages": oai_messages,
         "temperature": config.LLM_TEMPERATURE,
+        "max_tokens": int(getattr(config, "LOCAL_LLM_MAX_TOKENS", 384)),
     }
     selected_tools = _select_relevant_tools_for_local(user_query, schemas()) if use_tools else []
     if selected_tools:
