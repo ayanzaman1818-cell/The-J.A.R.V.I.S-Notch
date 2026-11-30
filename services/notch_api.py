@@ -70,6 +70,100 @@ class _RustNotchRuntime:
         self._cover_palette: list[list[int]] = [[56, 189, 248], [168, 85, 247], [52, 211, 153]]
         self._cover_inflight: set[str] = set()
         self._cover_cache: dict[str, tuple[bytes, list[list[int]]]] = {}
+        self._gsmtc_meta: dict[str, str] = {"track": "", "source": ""}
+        self._gsmtc_meta_ts = 0.0
+        self._gsmtc_meta_inflight = False
+
+    def _poll_gsmtc_meta_async(self) -> None:
+        """Read Title, Artist, SourceApp, and Thumbnail straight from Windows GSMTC (works for ALL players & background tabs)."""
+        now = time.time()
+        if self._gsmtc_meta_inflight or (now - self._gsmtc_meta_ts) < 2.5:
+            return
+        self._gsmtc_meta_inflight = True
+        self._gsmtc_meta_ts = now
+
+        def _worker() -> None:
+            try:
+                import base64 as _b64
+
+                ps_script = (
+                    "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+                    "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { "
+                    "$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and "
+                    "$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; "
+                    "function Await($t, $r) { $m = $asTaskGeneric.MakeGenericMethod($r); $nt = $m.Invoke($null, @($t)); "
+                    "$nt.Wait(-1) | Out-Null; $nt.Result }; "
+                    "[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime] | Out-Null; "
+                    "[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime] | Out-Null; "
+                    "[Windows.Storage.Streams.IRandomAccessStreamWithContentType,Windows.Storage.Streams,ContentType=WindowsRuntime] | Out-Null; "
+                    "$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) "
+                    "([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]); "
+                    "$s = $mgr.GetCurrentSession(); "
+                    "if (-not $s) { $all = $mgr.GetSessions(); if ($all -and $all.Count -gt 0) { $s = $all[0] } }; "
+                    "if ($s) { "
+                    "$mp = Await ($s.TryGetMediaPropertiesAsync()) "
+                    "([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); "
+                    "$b64 = ''; "
+                    "if ($mp -and $mp.Thumbnail) { "
+                    "$st = Await ($mp.Thumbnail.OpenReadAsync()) "
+                    "([Windows.Storage.Streams.IRandomAccessStreamWithContentType]); "
+                    "$asStream = ([System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsStreamForRead' -and $_.GetParameters().Count -eq 1 })[0]; "
+                    "$net = $asStream.Invoke($null, @($st)); "
+                    "$ms = New-Object System.IO.MemoryStream; $net.CopyTo($ms); "
+                    "$b64 = [Convert]::ToBase64String($ms.ToArray()) "
+                    "}; "
+                    "$obj = @{ title = [string]$mp.Title; artist = [string]$mp.Artist; app = [string]$s.SourceAppUserModelId; thumb = $b64 }; "
+                    "Write-Output ($obj | ConvertTo-Json -Compress) "
+                    "}"
+                )
+                enc = _b64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
+                res = subprocess.run(
+                    ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", enc],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                out = (res.stdout or "").strip()
+                if out.startswith("{"):
+                    data = json.loads(out)
+                    title = str(data.get("title") or "").strip()
+                    artist = str(data.get("artist") or "").strip()
+                    app = str(data.get("app") or "").strip()
+                    track = f"{artist} - {title}" if (artist and title and artist.lower() not in title.lower()) else (title or artist)
+                    app_l = app.lower()
+                    if "spotify" in app_l:
+                        src = "Spotify"
+                    elif "apple" in app_l or "itunes" in app_l:
+                        src = "Apple Music"
+                    elif "chrome" in app_l:
+                        src = "Chrome"
+                    elif "edge" in app_l:
+                        src = "Edge"
+                    elif "brave" in app_l:
+                        src = "Brave"
+                    elif "firefox" in app_l:
+                        src = "Firefox"
+                    else:
+                        src = app.split("!")[0].split(".")[-1] if app else "Media"
+                    if track:
+                        self._gsmtc_meta = {"track": track, "source": src}
+                    thumb_b64 = str(data.get("thumb") or "").strip()
+                    if len(thumb_b64) > 200 and (track != self._cover_track or not self._cover_png):
+                        raw = _b64.b64decode(thumb_b64)
+                        png_b, pal = self._build_squircle_png_and_palette(raw)
+                        if track:
+                            self._cover_cache[track] = (png_b, pal)
+                            self._cover_track = track
+                        self._cover_png = png_b
+                        self._cover_palette = pal
+                        self._cover_seq += 1
+            except Exception:
+                pass
+            finally:
+                self._gsmtc_meta_inflight = False
+
+        threading.Thread(target=_worker, name="jarvis-gsmtc-meta", daemon=True).start()
 
     @staticmethod
     def _fetch_gsmtc_thumbnail_bytes() -> bytes:
@@ -378,6 +472,13 @@ class _RustNotchRuntime:
         media = self._query_now_playing_fast()
         playing = bool(media.get("playing")) or bool(tl_playing)
         track = str(media.get("track") or "")
+        source = str(media.get("source") or "")
+        if playing:
+            if not track or not self._cover_png:
+                self._poll_gsmtc_meta_async()
+            if not track and self._gsmtc_meta.get("track"):
+                track = self._gsmtc_meta["track"]
+                source = source or self._gsmtc_meta.get("source", "")
 
         # Synced lyrics for active track
         lyr_hdr, lyr_cur, lyr_nxt = "", "", ""
@@ -398,7 +499,7 @@ class _RustNotchRuntime:
             "media": {
                 "playing": playing,
                 "track": track,
-                "source": str(media.get("source") or ""),
+                "source": source,
                 "pos_sec": round(float(pos_s), 2),
                 "dur_sec": round(float(dur_s), 2),
                 "palette": self._cover_palette,
