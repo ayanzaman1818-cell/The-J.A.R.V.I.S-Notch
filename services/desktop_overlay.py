@@ -2982,6 +2982,28 @@ def _create_qt_notch_window(service: DesktopOverlayService) -> Any:
                         dash_page.grab()
             except Exception:
                 pass
+            # Trim cold startup pages from the working set via Rust native bridge
+            try:
+                import gc
+                from services.native_bridge import native_bridge
+                gc.collect()
+                native_bridge.trim_working_set()
+                self._mem_trim_timer = QTimer(self)
+                self._mem_trim_timer.setInterval(90_000)
+                self._mem_trim_timer.timeout.connect(self._on_idle_memory_trim)
+                self._mem_trim_timer.start()
+            except Exception:
+                pass
+
+        def _on_idle_memory_trim(self) -> None:
+            if self.state == "idle":
+                try:
+                    import gc
+                    from services.native_bridge import native_bridge
+                    gc.collect()
+                    native_bridge.trim_working_set()
+                except Exception:
+                    pass
 
         def _check_outside_mouse_click(self) -> None:
             """Collapse the notch to idle whenever the user clicks anywhere outside the notch bounds (unless pinned)."""

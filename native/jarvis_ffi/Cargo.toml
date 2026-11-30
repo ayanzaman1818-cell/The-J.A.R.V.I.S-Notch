@@ -1,0 +1,11 @@
+[package]
+name = "jarvis_ffi"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "jarvis_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+jarvis_core = { path = "../jarvis_core" }

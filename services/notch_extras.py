@@ -1561,23 +1561,35 @@ class BluetoothTracker:
 
     def _poll_bg(self) -> None:
         try:
-            res = subprocess.run(
-                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", self._enc],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
             cur: dict[str, int] = {}
-            for ln in (res.stdout or "").splitlines():
-                parts = ln.strip().split("|", 1)
-                if len(parts) == 2 and parts[0]:
-                    name = parts[0].strip()
-                    try:
-                        batt = int(parts[1].strip())
-                    except ValueError:
-                        batt = -1
-                    cur[name] = max(cur.get(name, -1), batt)
+            used_rust = False
+            try:
+                from services.native_bridge import native_bridge
+                bt_names = native_bridge.list_connected_bluetooth()
+                if bt_names is not None:
+                    used_rust = True
+                    for name in bt_names:
+                        cur[name] = -1
+            except Exception:
+                used_rust = False
+
+            if not used_rust:
+                res = subprocess.run(
+                    ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", self._enc],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                for ln in (res.stdout or "").splitlines():
+                    parts = ln.strip().split("|", 1)
+                    if len(parts) == 2 and parts[0]:
+                        name = parts[0].strip()
+                        try:
+                            batt = int(parts[1].strip())
+                        except ValueError:
+                            batt = -1
+                        cur[name] = max(cur.get(name, -1), batt)
             with self._lock:
                 if self._connected is not None:
                     for nm, batt in cur.items():
