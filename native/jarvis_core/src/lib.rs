@@ -6,6 +6,9 @@
 
 #![cfg(windows)]
 
+pub mod audio;
+pub mod sysinfo;
+
 use std::ffi::OsString;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStringExt;

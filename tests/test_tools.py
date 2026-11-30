@@ -395,7 +395,7 @@ class ToolValidationTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock, MagicMock, patch
         import config
         from brain.history import history_to_gemini
-        from services.desktop_overlay import DesktopOverlayService
+        from services.notch_api import _RustNotchRuntime
         from tools import desktop, registry
 
         # Verify tools/registry.py exposes all computer-use tools
@@ -484,26 +484,15 @@ class ToolValidationTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertIn("Confirmation required", hk_confirm)
 
-            # 5. DesktopOverlayService shares brain.agent.respond() and OWNER_ID
-            overlay = DesktopOverlayService(owner_id=self.ctx.user_id)
-            initial_sugg = overlay.fetch_live_suggestions()
-            self.assertEqual(len(initial_sugg), 4)
-            # Mark one suggestion done -> removed from suggestions list
-            overlay.mark_suggestion_done(initial_sugg[0]["id"])
-            self.assertEqual(len(overlay.fetch_live_suggestions()), 3)
-            # Mark all remaining suggestions done -> empty list -> triggers Composio Connections Hub tab
-            for s in list(initial_sugg):
-                overlay.mark_suggestion_done(s["id"])
-            self.assertEqual(len(overlay.fetch_live_suggestions()), 0)
-            hub_cards = overlay.fetch_composio_hub_cards()
-            self.assertGreaterEqual(len(hub_cards), 4)
-
+            # 5. Rust Notch local bridge shares brain.agent.respond() and OWNER_ID
+            runtime = _RustNotchRuntime(owner_id=self.ctx.user_id)
+            state_snap = runtime.build_state_payload()
+            self.assertIn("model_label", state_snap)
+            self.assertIn("weather", state_snap)
             with patch(
                 "brain.agent.respond", new=AsyncMock(return_value="Overlay reply OK")
             ) as mock_resp:
-                reply = await overlay.submit_query_async(
-                    "What is on my screen?", auto_see=True, speak_reply=False
-                )
+                reply = await runtime.run_chat_async("What is on my screen?", with_screen=True)
                 self.assertEqual(reply, "Overlay reply OK")
                 self.assertEqual(mock_resp.await_count, 1)
                 _, kwargs = mock_resp.call_args

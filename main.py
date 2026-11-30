@@ -90,9 +90,9 @@ def _start_hot_reload_watcher() -> None:
             _HOT_RELOAD_TRIGGERED = True
 
             try:
-                from services.desktop_overlay import stop_desktop_overlay
+                from services.notch_api import stop_rust_notch
 
-                stop_desktop_overlay()
+                stop_rust_notch()
             except Exception:
                 pass
 
@@ -119,16 +119,16 @@ async def post_init(app: Application) -> None:
     if config.DESKTOP_OVERLAY_ENABLED:
         try:
             import asyncio
-            from services.desktop_overlay import start_desktop_overlay
+            from services.notch_api import start_rust_notch
 
-            start_desktop_overlay(
+            start_rust_notch(
                 owner_id=config.OWNER_ID,
                 bot=app.bot,
                 job_queue=getattr(app, "job_queue", None),
                 async_loop=asyncio.get_running_loop(),
             )
         except Exception:
-            log.warning("Could not start Desktop Companion Overlay", exc_info=True)
+            log.warning("Could not start Native Rust Notch", exc_info=True)
 
     if config.TWILIO_WEBHOOK_ENABLED:
         try:
@@ -181,11 +181,11 @@ async def post_shutdown(app: Application) -> None:
     except Exception:
         log.debug("Error stopping Twilio webhook server", exc_info=True)
     try:
-        from services.desktop_overlay import stop_desktop_overlay
+        from services.notch_api import stop_rust_notch
 
-        stop_desktop_overlay()
+        stop_rust_notch()
     except Exception:
-        log.debug("Error stopping Desktop Companion Overlay", exc_info=True)
+        log.debug("Error stopping Native Rust Notch", exc_info=True)
     try:
         from tools.browser import close_browser
 
@@ -305,9 +305,9 @@ def main() -> None:
         log.info("Ctrl+C received, shutting down JARVIS...")
     finally:
         try:
-            from services.desktop_overlay import stop_desktop_overlay
+            from services.notch_api import stop_rust_notch
 
-            stop_desktop_overlay()
+            stop_rust_notch()
         except Exception:
             pass
         logging.shutdown()
