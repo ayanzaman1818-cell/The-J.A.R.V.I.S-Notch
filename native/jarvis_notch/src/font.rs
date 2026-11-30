@@ -164,19 +164,26 @@ impl FontEngine {
         if text.is_empty() || rw <= 1.0 || rh <= 1.0 || rgba.3 == 0 {
             return;
         }
-        let tw = self.measure_width(text, px, w);
+        let s = crate::draw::dpi_scale();
+        let rx_p = rx * s;
+        let ry_p = ry * s;
+        let rw_p = rw * s;
+        let rh_p = rh * s;
+        let px_p = px * s;
+
+        let tw = self.measure_width(text, px_p, w);
         let mut pen_x = match align {
-            Align::Left => rx,
-            Align::Center => rx + (rw - tw) * 0.5,
-            Align::Right => rx + rw - tw,
+            Align::Left => rx_p,
+            Align::Center => rx_p + (rw_p - tw) * 0.5,
+            Align::Right => rx_p + rw_p - tw,
         };
-        let baseline_y = ry + rh * 0.5 + px * 0.34;
+        let baseline_y = ry_p + rh_p * 0.5 + px_p * 0.34;
         let pw = pm.width() as i32;
         let ph = pm.height() as i32;
-        let clip_l = rx.floor() as i32;
-        let clip_r = (rx + rw).ceil() as i32;
-        let clip_t = ry.floor() as i32;
-        let clip_b = (ry + rh).ceil() as i32;
+        let clip_l = rx_p.floor() as i32;
+        let clip_r = (rx_p + rw_p).ceil() as i32;
+        let clip_t = ry_p.floor() as i32;
+        let clip_b = (ry_p + rh_p).ceil() as i32;
 
         let sr = rgba.0 as f32 / 255.0;
         let sg = rgba.1 as f32 / 255.0;
@@ -184,7 +191,7 @@ impl FontEngine {
         let sa_base = rgba.3 as f32 / 255.0;
 
         for ch in text.chars() {
-            let Some(g) = self.get_glyph(w, px, ch) else {
+            let Some(g) = self.get_glyph(w, px_p, ch) else {
                 continue;
             };
             if g.width > 0 && g.height > 0 {

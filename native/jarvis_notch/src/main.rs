@@ -29,9 +29,14 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, SIZE, SYSTEMT
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS,
+    HBITMAP, HDC, HGDIOBJ,
 };
+use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::UI::HiDpi::{
+    GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_CONTROL, VK_BACK, VK_ESCAPE,
     VK_LBUTTON, VK_OEM_2, VK_RETURN,
@@ -47,8 +52,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::bridge::{BridgeState, JarvisBridge};
 use crate::draw::{
-    clear_transparent, draw_6bar_visualizer, draw_line, draw_media_glyph, draw_notch_silhouette,
-    draw_phone_icon, draw_timer_icon, draw_weather_icon, fill_circle, fill_rounded_rect,
+    clear_transparent, dpi_scale, draw_6bar_visualizer, draw_ambient_glow, draw_calendar_icon,
+    draw_cover_art, draw_cpu_icon, draw_disk_icon, draw_line, draw_lyrics_icon, draw_media_glyph,
+    draw_notch_silhouette, draw_phone_icon, draw_ram_icon, draw_speaker_icon, draw_system_icon,
+    draw_timer_icon, draw_weather_icon, fill_circle, fill_rounded_rect, set_dpi_scale,
 };
 use crate::font::{Align, FontEngine, Weight};
 
@@ -221,10 +228,17 @@ struct NotchApp {
     chat_input: String,
     chat_last_q: String,
     chat_last_a: String,
+
+    // Decoded HiDPI Squircle Album Cover & Persistent Zero-Alloc GDI Presenter
+    cover_seq: u64,
+    cover_pixmap: Option<Pixmap>,
+    presenter: LayeredPresenter,
+    phys_w: u32,
+    phys_h: u32,
 }
 
 impl NotchApp {
-    fn new(hwnd: HWND, screen_w: i32) -> Self {
+    fn new(hwnd: HWND, screen_w: i32, phys_w: u32, phys_h: u32) -> Self {
         let now = Instant::now();
         let audio = CoreAudioEngine::new();
         let (vol, muted) = audio.master_volume();
@@ -235,7 +249,7 @@ impl NotchApp {
         Self {
             hwnd,
             screen_w,
-            pixmap: Pixmap::new(CANVAS_W, CANVAS_H).expect("pixmap"),
+            pixmap: Pixmap::new(phys_w, phys_h).expect("pixmap"),
             fonts: FontEngine::load(),
             audio,
             sysmon,
@@ -299,6 +313,11 @@ impl NotchApp {
             chat_input: String::new(),
             chat_last_q: String::new(),
             chat_last_a: "Ask J.A.R.V.I.S. anything, Sir.".to_string(),
+            cover_seq: 0,
+            cover_pixmap: None,
+            presenter: LayeredPresenter::new(phys_w, phys_h),
+            phys_w,
+            phys_h,
         }
     }
 
@@ -373,8 +392,14 @@ impl NotchApp {
             return;
         }
 
-        // 2. Pull bridge snapshot & async chat reply
+        // 2. Pull bridge snapshot, decoded squircle album cover, & async chat reply
         self.cached_bridge = self.bridge.snapshot();
+        if let Some((seq, png_bytes)) = self.bridge.take_new_cover(self.cover_seq) {
+            if let Ok(pm) = Pixmap::decode_png(&png_bytes) {
+                self.cover_pixmap = Some(pm);
+                self.cover_seq = seq;
+            }
+        }
         if let Ok(mut rep) = self.bridge.chat_reply.lock() {
             if let Some((q, a)) = rep.take() {
                 self.chat_last_q = q;
@@ -496,12 +521,13 @@ impl NotchApp {
             trim_process_working_set();
         }
 
-        // 9. Cursor tracking, Smart Title-Bar Dodge & Click-Outside Collapse
+        // 9. Cursor tracking, Smart Title-Bar Dodge & Click-Outside Collapse (physical px -> logical DIPs)
         let mut pt: POINT = unsafe { zeroed() };
         unsafe { GetCursorPos(&mut pt) };
-        let win_x = (self.screen_w - CANVAS_W as i32) / 2;
-        self.mouse_x = (pt.x - win_x) as f32;
-        self.mouse_y = pt.y as f32;
+        let scale = dpi_scale();
+        let win_x = (self.screen_w - self.phys_w as i32) / 2;
+        self.mouse_x = (pt.x - win_x) as f32 / scale;
+        self.mouse_y = pt.y as f32 / scale;
 
         let lbtn_down = unsafe { (GetAsyncKeyState(VK_LBUTTON as i32) as u16 & 0x8000) != 0 };
         let just_clicked = lbtn_down && !self.prev_lbtn_down;
@@ -834,9 +860,14 @@ impl NotchApp {
                 let c0 = pal.first().copied().unwrap_or([56, 189, 248]);
                 let c1 = pal.get(1).copied().unwrap_or([168, 85, 247]);
                 let c2 = pal.get(2).copied().unwrap_or([52, 211, 153]);
-                // Left squircle cover accent
-                fill_rounded_rect(&mut self.pixmap, left + 9.0, cy - 8.5, 17.0, 17.0, 4.5, (c0[0], c0[1], c0[2], 230));
-                draw_media_glyph(&mut self.pixmap, "play", left + 17.5, cy, (255, 255, 255, 220));
+                // Real HiDPI squircle album cover (or palette accent fallback while loading)
+                let art_sz = (nh - 8.0).clamp(14.0, 22.0);
+                if let Some(cov) = self.cover_pixmap.as_ref() {
+                    draw_cover_art(&mut self.pixmap, cov, left + 9.0, cy - art_sz * 0.5, art_sz);
+                } else {
+                    fill_rounded_rect(&mut self.pixmap, left + 9.0, cy - art_sz * 0.5, art_sz, art_sz, 4.5, (c0[0], c0[1], c0[2], 230));
+                    draw_media_glyph(&mut self.pixmap, "play", left + 9.0 + art_sz * 0.5, cy, (255, 255, 255, 220));
+                }
                 // Right 6-bar glowing WASAPI visualizer
                 let vis_cols = [
                     (c0[0], c0[1], c0[2]),
@@ -943,36 +974,76 @@ impl NotchApp {
             fill_circle(&mut self.pixmap, right - 12.0, 10.0, 2.7, (255, 159, 10, 255));
         }
 
-        present_layered(self.hwnd, &self.pixmap, (self.screen_w - CANVAS_W as i32) / 2, 0);
+        let win_x = (self.screen_w - self.phys_w as i32) / 2;
+        self.presenter.present(self.hwnd, &self.pixmap, win_x, 0);
     }
 
     fn render_dashboard(&mut self, left: f32, right: f32, nw: f32, nh: f32) {
         let mut cal_left = left + 20.0;
 
-        // Section 1: Now Playing (when music active)
+        // Section 1: Now Playing (when music active) — 84x84 real squircle album art + ambient glow + transport + progress bar
         if self.mode == ViewMode::DashboardMusic {
             let pal = &self.cached_bridge.media.palette;
             let c0 = pal.first().copied().unwrap_or([56, 189, 248]);
-            fill_rounded_rect(&mut self.pixmap, left + 20.0, 22.0, 74.0, 74.0, 16.0, (c0[0], c0[1], c0[2], 200));
-            self.fonts.draw_text(&mut self.pixmap, "Lyrics", left + 20.0, 74.0, 74.0, 20.0, 10.5, Weight::Bold, Align::Center, (255, 255, 255, 235));
-            self.add_hit(left + 20.0, 22.0, 74.0, 74.0, "open_lyrics");
+            let c1 = pal.get(1).copied().unwrap_or([168, 85, 247]);
 
-            let mx = left + 104.0;
-            let title = self.fonts.elide(&self.cached_bridge.media.track, 118.0, 12.5, Weight::Bold);
-            self.fonts.draw_text(&mut self.pixmap, &title, mx, 24.0, 118.0, 20.0, 12.5, Weight::Bold, Align::Left, (255, 255, 255, 255));
-            self.fonts.draw_text(&mut self.pixmap, &self.cached_bridge.media.source, mx, 44.0, 118.0, 16.0, 10.5, Weight::Regular, Align::Left, (148, 163, 184, 235));
+            // Subtle ambient album-color glow inside the left card
+            draw_ambient_glow(&mut self.pixmap, left + 62.0, 62.0, 74.0, (c0[0], c0[1], c0[2]), 34);
+            draw_ambient_glow(&mut self.pixmap, left + 160.0, 50.0, 64.0, (c1[0], c1[1], c1[2]), 22);
 
-            for (i, (act, glyph)) in [("media_prev", "prev"), ("media_play", "pause"), ("media_next", "next")].iter().enumerate() {
-                let bx = mx + i as f32 * 34.0;
-                fill_rounded_rect(&mut self.pixmap, bx, 68.0, 28.0, 26.0, 9.0, (255, 255, 255, 24));
-                draw_media_glyph(&mut self.pixmap, glyph, bx + 14.0, 81.0, (241, 245, 249, 255));
-                self.add_hit(bx, 68.0, 28.0, 26.0, act);
+            if let Some(cov) = self.cover_pixmap.as_ref() {
+                draw_cover_art(&mut self.pixmap, cov, left + 18.0, 20.0, 84.0);
+            } else {
+                fill_rounded_rect(&mut self.pixmap, left + 18.0, 20.0, 84.0, 84.0, 18.0, (c0[0], c0[1], c0[2], 195));
+                draw_media_glyph(&mut self.pixmap, "play", left + 60.0, 62.0, (255, 255, 255, 225));
             }
-            draw_line(&mut self.pixmap, left + 234.0, 24.0, left + 234.0, nh - 24.0, 1.0, (255, 255, 255, 30));
-            cal_left = left + 248.0;
+            self.add_hit(left + 18.0, 20.0, 84.0, 84.0, "open_lyrics");
+
+            let mx = left + 112.0;
+            let mw = 122.0;
+            let full_t = self.cached_bridge.media.track.clone();
+            let (artist_s, song_s) = if let Some((a, b)) = full_t.split_once(" - ") {
+                (a.trim().to_string(), b.trim().to_string())
+            } else {
+                (self.cached_bridge.media.source.clone(), full_t)
+            };
+            let title_el = self.fonts.elide(&song_s, mw, 13.0, Weight::Bold);
+            let artist_el = self.fonts.elide(&artist_s, mw, 10.5, Weight::Regular);
+            self.fonts.draw_text(&mut self.pixmap, &title_el, mx, 18.0, mw, 20.0, 13.0, Weight::Bold, Align::Left, (255, 255, 255, 255));
+            self.fonts.draw_text(&mut self.pixmap, &artist_el, mx, 37.0, mw, 16.0, 10.5, Weight::Regular, Align::Left, (148, 163, 184, 235));
+
+            // 4 crisp monochrome transport buttons: Prev | Play/Pause | Next | Lyrics
+            for (i, (act, glyph)) in [("media_prev", "prev"), ("media_play", "pause"), ("media_next", "next")].iter().enumerate() {
+                let bx = mx + i as f32 * 30.0;
+                let hov = self.mouse_x >= bx && self.mouse_x <= bx + 26.0 && self.mouse_y >= 59.0 && self.mouse_y <= 85.0;
+                fill_rounded_rect(&mut self.pixmap, bx, 59.0, 26.0, 26.0, 8.0, (255, 255, 255, if hov { 44 } else { 20 }));
+                draw_media_glyph(&mut self.pixmap, glyph, bx + 13.0, 72.0, (248, 250, 252, 255));
+                self.add_hit(bx, 59.0, 26.0, 26.0, act);
+            }
+            let lx = mx + 90.0;
+            let lhov = self.mouse_x >= lx && self.mouse_x <= lx + 26.0 && self.mouse_y >= 59.0 && self.mouse_y <= 85.0;
+            fill_rounded_rect(&mut self.pixmap, lx, 59.0, 26.0, 26.0, 8.0, (255, 255, 255, if lhov { 44 } else { 20 }));
+            draw_lyrics_icon(&mut self.pixmap, lx + 13.0, 72.0, (248, 250, 252, 255));
+            self.add_hit(lx, 59.0, 26.0, 26.0, "open_lyrics");
+
+            // Live scrub progress bar + m:ss timestamps
+            let pos = self.cached_bridge.media.pos_sec.max(0.0);
+            let dur = self.cached_bridge.media.dur_sec.max(0.0);
+            let prog = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
+            self.fonts.draw_text(&mut self.pixmap, &fmt_mmss(pos as u64), mx, 92.0, 44.0, 13.0, 9.5, Weight::SemiBold, Align::Left, (148, 163, 184, 220));
+            if dur > 0.0 {
+                self.fonts.draw_text(&mut self.pixmap, &fmt_mmss(dur as u64), mx + mw - 44.0, 92.0, 44.0, 13.0, 9.5, Weight::SemiBold, Align::Right, (148, 163, 184, 220));
+            }
+            fill_rounded_rect(&mut self.pixmap, mx, 108.0, mw, 3.6, 1.8, (255, 255, 255, 34));
+            if prog > 0.01 {
+                fill_rounded_rect(&mut self.pixmap, mx, 108.0, mw * prog, 3.6, 1.8, (c0[0], c0[1], c0[2], 255));
+            }
+
+            draw_line(&mut self.pixmap, left + 244.0, 20.0, left + 244.0, nh - 20.0, 1.0, (255, 255, 255, 26));
+            cal_left = left + 256.0;
         }
 
-        // Section 2: Month + Condition-Tinted Weather Pill + 12h Clock + 7-day Strip + 4-Pill Quick Bar
+        // Section 2: Month + Sleek Borderless Weather + 12h Clock + 7-day Strip + 4-Pill Quick Bar
         let cal_w = 248.0;
         let mut st: SYSTEMTIME = unsafe { zeroed() };
         unsafe { GetLocalTime(&mut st) };
@@ -985,43 +1056,46 @@ impl NotchApp {
         let ampm = if st.wHour >= 12 { "PM" } else { "AM" };
         let clock_s = format!("{}:{:02} {}", hr12, st.wMinute, ampm);
 
-        self.fonts.draw_text(&mut self.pixmap, month_s, cal_left, 14.0, 56.0, 24.0, 18.0, Weight::Bold, Align::Left, (255, 255, 255, 255));
+        self.fonts.draw_text(&mut self.pixmap, month_s, cal_left, 14.0, 56.0, 24.0, 19.0, Weight::Bold, Align::Left, (255, 255, 255, 255));
 
         if self.cached_bridge.weather.ok && !self.cached_bridge.weather.label.is_empty() {
-            let wx = cal_left + 86.0;
-            fill_rounded_rect(&mut self.pixmap, wx, 15.0, 62.0, 22.0, 11.0, (147, 197, 253, 30));
-            draw_weather_icon(&mut self.pixmap, &self.cached_bridge.weather.condition, wx + 13.0, 26.0);
-            self.fonts.draw_text(&mut self.pixmap, &self.cached_bridge.weather.label, wx + 22.0, 15.0, 34.0, 22.0, 11.0, Weight::Bold, Align::Center, (219, 234, 254, 255));
+            let wx = cal_left + 84.0;
+            draw_weather_icon(&mut self.pixmap, &self.cached_bridge.weather.condition, wx + 10.0, 26.0);
+            self.fonts.draw_text(&mut self.pixmap, &self.cached_bridge.weather.label, wx + 20.0, 15.0, 44.0, 22.0, 13.0, Weight::Bold, Align::Left, (226, 232, 240, 255));
         }
 
-        self.fonts.draw_text(&mut self.pixmap, &clock_s, cal_left + cal_w - 92.0, 14.0, 92.0, 24.0, 14.0, Weight::Bold, Align::Right, (255, 255, 255, 255));
+        self.fonts.draw_text(&mut self.pixmap, &clock_s, cal_left + cal_w - 92.0, 14.0, 92.0, 24.0, 15.0, Weight::Bold, Align::Right, (255, 255, 255, 255));
 
-        // 7-day week strip (SYSTEMTIME wDayOfWeek: 0=Sun..6=Sat -> convert to 0=Mon..6=Sun)
-        let days = ["M", "T", "W", "T", "F", "S", "S"];
+        // 7-day week strip matching screenshot: 3-letter uppercase bold white for today (e.g. SUN), blue date, red Saturday
+        let days_short = ["M", "T", "W", "T", "F", "S", "S"];
+        let days_3 = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
         let today_wd = if st.wDayOfWeek == 0 { 6i64 } else { (st.wDayOfWeek - 1) as i64 };
         let today_num = st.wDay as i64;
         for i in 0..7 {
             let dx = cal_left + 12.0 + i as f32 * 33.0;
             let is_today = i as i64 == today_wd;
-            let dcol = if is_today { (255, 255, 255, 255) } else if i >= 5 { (248, 113, 113, 255) } else { (100, 116, 139, 255) };
-            let ncol = if is_today { (96, 165, 250, 255) } else if i >= 5 { (248, 113, 113, 255) } else { (226, 232, 240, 255) };
-            self.fonts.draw_text(&mut self.pixmap, days[i], dx, 42.0, 26.0, 12.0, 9.5, Weight::Bold, Align::Center, dcol);
+            let dcol = if is_today { (255, 255, 255, 255) } else if i == 5 { (248, 113, 113, 255) } else { (115, 130, 150, 255) };
+            let ncol = if is_today { (96, 165, 250, 255) } else if i == 5 { (248, 113, 113, 255) } else { (226, 232, 240, 255) };
+            let d_lbl = if is_today { days_3[i] } else { days_short[i] };
+            self.fonts.draw_text(&mut self.pixmap, d_lbl, dx - 3.0, 42.0, 32.0, 13.0, 9.5, Weight::Bold, Align::Center, dcol);
             let day_n = (today_num + (i as i64 - today_wd)).clamp(1, 31);
-            self.fonts.draw_text(&mut self.pixmap, &day_n.to_string(), dx, 55.0, 26.0, 16.0, 12.5, Weight::Bold, Align::Center, ncol);
+            self.fonts.draw_text(&mut self.pixmap, &day_n.to_string(), dx - 3.0, 56.0, 32.0, 17.0, 13.5, Weight::Bold, Align::Center, ncol);
         }
 
-        // Clean 4-pill quick bar (Timer | Notes | Snip | Focus)
+        // Clean 4-pill quick bar (Timer | Notes | Snip | Focus) with hover brightening
         let qpills = [
-            ("Timer", (255, 159, 10, 42), (255, 159, 10, 255), "open_timer"),
-            ("Notes", (255, 255, 255, 24), (203, 213, 225, 255), "open_notes"),
-            ("Snip", (168, 85, 247, 42), (192, 132, 252, 255), "snip_ask"),
-            ("Focus", (48, 209, 88, 38), (48, 209, 88, 255), "toggle_focus"),
+            ("Timer", (255, 159, 10, 44), (255, 159, 10, 255), "open_timer"),
+            ("Notes", (255, 255, 255, 24), (226, 232, 240, 255), "open_notes"),
+            ("Snip", (168, 85, 247, 44), (192, 132, 252, 255), "snip_ask"),
+            ("Focus", (48, 209, 88, 40), (48, 209, 88, 255), "toggle_focus"),
         ];
         for (i, (lbl, bg, fg, act)) in qpills.iter().enumerate() {
-            let px = cal_left + 14.0 + i as f32 * 56.0;
-            fill_rounded_rect(&mut self.pixmap, px, 80.0, 50.0, 22.0, 8.0, *bg);
-            self.fonts.draw_text(&mut self.pixmap, lbl, px, 80.0, 50.0, 22.0, 10.5, Weight::Bold, Align::Center, *fg);
-            self.add_hit(px, 80.0, 50.0, 22.0, act);
+            let px = cal_left + 12.0 + i as f32 * 57.0;
+            let hov = self.mouse_x >= px && self.mouse_x <= px + 51.0 && self.mouse_y >= 80.0 && self.mouse_y <= 103.0;
+            let bg_c = (bg.0, bg.1, bg.2, (bg.3 as u8).saturating_add(if hov { 28 } else { 0 }));
+            fill_rounded_rect(&mut self.pixmap, px, 80.0, 51.0, 23.0, 9.0, bg_c);
+            self.fonts.draw_text(&mut self.pixmap, lbl, px, 80.0, 51.0, 23.0, 10.5, Weight::Bold, Align::Center, *fg);
+            self.add_hit(px, 80.0, 51.0, 23.0, act);
         }
 
         let ev_txt = if self.cached_bridge.event_label.is_empty() {
@@ -1029,15 +1103,17 @@ impl NotchApp {
         } else {
             &self.cached_bridge.event_label
         };
-        let ev_el = self.fonts.elide(ev_txt, cal_w - 16.0, 10.5, Weight::SemiBold);
-        self.fonts.draw_text(&mut self.pixmap, &ev_el, cal_left, 110.0, cal_w, 18.0, 10.5, Weight::SemiBold, Align::Center, (147, 197, 253, 255));
+        draw_calendar_icon(&mut self.pixmap, cal_left + 10.0, 118.0, (147, 197, 253, 220));
+        let ev_el = self.fonts.elide(ev_txt, cal_w - 28.0, 10.5, Weight::SemiBold);
+        self.fonts.draw_text(&mut self.pixmap, &ev_el, cal_left + 22.0, 109.0, cal_w - 28.0, 18.0, 10.5, Weight::SemiBold, Align::Center, (147, 197, 253, 255));
 
         // Divider 2
         let sys_x = cal_left + cal_w + 12.0;
-        draw_line(&mut self.pixmap, sys_x - 6.0, 24.0, sys_x - 6.0, nh - 24.0, 1.0, (255, 255, 255, 30));
+        draw_line(&mut self.pixmap, sys_x - 6.0, 20.0, sys_x - 6.0, nh - 20.0, 1.0, (255, 255, 255, 26));
 
-        // Section 3: System Monitor (CPU / RAM / DISK)
-        self.fonts.draw_text(&mut self.pixmap, "System", sys_x, 16.0, 120.0, 18.0, 12.0, Weight::Bold, Align::Left, (226, 232, 240, 255));
+        // Section 3: System Monitor with custom vector icons (System / CPU / RAM / DISK)
+        draw_system_icon(&mut self.pixmap, sys_x + 7.0, 24.0, (147, 197, 253, 240));
+        self.fonts.draw_text(&mut self.pixmap, "System", sys_x + 20.0, 15.0, 110.0, 18.0, 12.5, Weight::Bold, Align::Left, (241, 245, 249, 255));
         let stats = [
             ("CPU", self.metrics.cpu_pct, (56, 189, 248, 255)),
             ("RAM", self.metrics.ram_pct, (52, 211, 153, 255)),
@@ -1045,28 +1121,34 @@ impl NotchApp {
         ];
         for (i, (nm, pct, col)) in stats.iter().enumerate() {
             let sy = 42.0 + i as f32 * 28.0;
-            self.fonts.draw_text(&mut self.pixmap, nm, sys_x, sy, 36.0, 16.0, 10.5, Weight::Bold, Align::Left, *col);
-            let bx = sys_x + 38.0;
-            fill_rounded_rect(&mut self.pixmap, bx, sy + 5.0, 74.0, 5.0, 2.5, (255, 255, 255, 28));
-            fill_rounded_rect(&mut self.pixmap, bx, sy + 5.0, 74.0 * (*pct as f32 / 100.0), 5.0, 2.5, *col);
-            self.fonts.draw_text(&mut self.pixmap, &format!("{pct}%"), bx + 78.0, sy, 34.0, 16.0, 10.0, Weight::Bold, Align::Right, (203, 213, 225, 255));
+            match i {
+                0 => draw_cpu_icon(&mut self.pixmap, sys_x + 7.0, sy + 8.0, *col),
+                1 => draw_ram_icon(&mut self.pixmap, sys_x + 7.0, sy + 8.0, *col),
+                _ => draw_disk_icon(&mut self.pixmap, sys_x + 7.0, sy + 8.0, *col),
+            }
+            self.fonts.draw_text(&mut self.pixmap, nm, sys_x + 20.0, sy, 34.0, 16.0, 10.5, Weight::Bold, Align::Left, (226, 232, 240, 245));
+            let bx = sys_x + 56.0;
+            fill_rounded_rect(&mut self.pixmap, bx, sy + 5.5, 58.0, 5.0, 2.5, (255, 255, 255, 26));
+            fill_rounded_rect(&mut self.pixmap, bx, sy + 5.5, 58.0 * (*pct as f32 / 100.0), 5.0, 2.5, *col);
+            self.fonts.draw_text(&mut self.pixmap, &format!("{pct}%"), bx + 62.0, sy, 34.0, 16.0, 10.0, Weight::Bold, Align::Right, (203, 213, 225, 245));
         }
 
-        // Section 4: Vertical Volume Slider + Chat & Close Buttons
+        // Section 4: Vertical Volume Slider + Speaker Icon + AI Chat & Close Buttons
         let vx = right - 74.0;
-        fill_rounded_rect(&mut self.pixmap, vx, 24.0, 10.0, 88.0, 5.0, (255, 255, 255, 28));
-        let vh = 88.0 * self.last_vol;
-        fill_rounded_rect(&mut self.pixmap, vx, 24.0 + (88.0 - vh), 10.0, vh, 5.0, (96, 165, 250, 255));
-        self.add_hit(vx - 6.0, 20.0, 22.0, 96.0, "vol:set");
+        fill_rounded_rect(&mut self.pixmap, vx, 20.0, 10.0, 78.0, 5.0, (255, 255, 255, 26));
+        let vh = 78.0 * self.last_vol;
+        fill_rounded_rect(&mut self.pixmap, vx, 20.0 + (78.0 - vh), 10.0, vh, 5.0, if self.last_muted { (248, 113, 113, 255) } else { (96, 165, 250, 255) });
+        self.add_hit(vx - 6.0, 18.0, 22.0, 82.0, "vol:set");
+        draw_speaker_icon(&mut self.pixmap, vx + 5.0, 112.0, self.last_muted, (203, 213, 225, 240));
 
         let ax = right - 50.0;
-        fill_rounded_rect(&mut self.pixmap, ax, 24.0, 32.0, 32.0, 10.0, (56, 189, 248, 42));
-        self.fonts.draw_text(&mut self.pixmap, "AI", ax, 24.0, 32.0, 32.0, 12.0, Weight::Bold, Align::Center, (56, 189, 248, 255));
-        self.add_hit(ax, 24.0, 32.0, 32.0, "open_chat");
+        fill_rounded_rect(&mut self.pixmap, ax, 22.0, 32.0, 32.0, 10.0, (56, 189, 248, 42));
+        self.fonts.draw_text(&mut self.pixmap, "AI", ax, 22.0, 32.0, 32.0, 12.0, Weight::Bold, Align::Center, (56, 189, 248, 255));
+        self.add_hit(ax, 22.0, 32.0, 32.0, "open_chat");
 
-        fill_rounded_rect(&mut self.pixmap, ax, 64.0, 32.0, 32.0, 10.0, (255, 255, 255, 22));
-        draw_media_glyph(&mut self.pixmap, "x", ax + 16.0, 80.0, (203, 213, 225, 255));
-        self.add_hit(ax, 64.0, 32.0, 32.0, "close");
+        fill_rounded_rect(&mut self.pixmap, ax, 62.0, 32.0, 32.0, 10.0, (255, 255, 255, 22));
+        draw_media_glyph(&mut self.pixmap, "x", ax + 16.0, 78.0, (203, 213, 225, 255));
+        self.add_hit(ax, 62.0, 32.0, 32.0, "close");
 
         let _ = nw;
     }
@@ -1298,35 +1380,62 @@ fn scratchpad_path() -> PathBuf {
     PathBuf::from(".cache").join("notch_scratchpad.txt")
 }
 
-fn present_layered(hwnd: HWND, pm: &Pixmap, win_x: i32, win_y: i32) {
-    unsafe {
-        let screen_dc = GetDC(null_mut());
-        let mem_dc = CreateCompatibleDC(screen_dc);
-        let mut bmi: BITMAPINFO = zeroed();
-        bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-        bmi.bmiHeader.biWidth = CANVAS_W as i32;
-        bmi.bmiHeader.biHeight = -(CANVAS_H as i32);
-        bmi.bmiHeader.biPlanes = 1;
-        bmi.bmiHeader.biBitCount = 32;
-        bmi.bmiHeader.biCompression = BI_RGB;
+/// Persistent zero-allocation GDI layered window presenter for silky 60fps updates.
+struct LayeredPresenter {
+    mem_dc: HDC,
+    hbm: HBITMAP,
+    old_obj: HGDIOBJ,
+    bits: *mut u8,
+    w: u32,
+    h: u32,
+}
 
-        let mut bits: *mut core::ffi::c_void = null_mut();
-        let hbm = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-        if !hbm.is_null() && !bits.is_null() {
-            let src = pm.data();
-            let dst = std::slice::from_raw_parts_mut(bits as *mut u8, src.len());
-            for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                d[0] = s[2];
-                d[1] = s[1];
-                d[2] = s[0];
-                d[3] = s[3];
+impl LayeredPresenter {
+    fn new(w: u32, h: u32) -> Self {
+        unsafe {
+            let screen_dc = GetDC(null_mut());
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let mut bmi: BITMAPINFO = zeroed();
+            bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = w as i32;
+            bmi.bmiHeader.biHeight = -(h as i32);
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            let mut bits: *mut core::ffi::c_void = null_mut();
+            let hbm = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            let old_obj = if !hbm.is_null() { SelectObject(mem_dc, hbm) } else { null_mut() };
+            ReleaseDC(null_mut(), screen_dc);
+            Self {
+                mem_dc,
+                hbm,
+                old_obj,
+                bits: bits as *mut u8,
+                w,
+                h,
             }
-            let old = SelectObject(mem_dc, hbm);
+        }
+    }
+
+    fn present(&self, hwnd: HWND, pm: &Pixmap, win_x: i32, win_y: i32) {
+        if self.bits.is_null() || self.mem_dc.is_null() {
+            return;
+        }
+        unsafe {
+            let src = pm.data();
+            let dst = std::slice::from_raw_parts_mut(self.bits, src.len());
+            // Fast 32-bit word RGBA -> BGRA swizzle
+            let src_u32 = std::slice::from_raw_parts(src.as_ptr() as *const u32, src.len() / 4);
+            let dst_u32 = std::slice::from_raw_parts_mut(dst.as_mut_ptr() as *mut u32, dst.len() / 4);
+            for (d, &s) in dst_u32.iter_mut().zip(src_u32.iter()) {
+                *d = (s & 0xFF00_FF00) | ((s & 0x00FF_0000) >> 16) | ((s & 0x0000_00FF) << 16);
+            }
+            let screen_dc = GetDC(null_mut());
             let dst_pt = POINT { x: win_x, y: win_y };
             let src_pt = POINT { x: 0, y: 0 };
             let sz = SIZE {
-                cx: CANVAS_W as i32,
-                cy: CANVAS_H as i32,
+                cx: self.w as i32,
+                cy: self.h as i32,
             };
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
@@ -1334,12 +1443,25 @@ fn present_layered(hwnd: HWND, pm: &Pixmap, win_x: i32, win_y: i32) {
                 SourceConstantAlpha: 255,
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
-            UpdateLayeredWindow(hwnd, screen_dc, &dst_pt, &sz, mem_dc, &src_pt, 0, &blend, ULW_ALPHA);
-            SelectObject(mem_dc, old);
-            DeleteObject(hbm);
+            UpdateLayeredWindow(hwnd, screen_dc, &dst_pt, &sz, self.mem_dc, &src_pt, 0, &blend, ULW_ALPHA);
+            ReleaseDC(null_mut(), screen_dc);
         }
-        DeleteDC(mem_dc);
-        ReleaseDC(null_mut(), screen_dc);
+    }
+}
+
+impl Drop for LayeredPresenter {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.mem_dc.is_null() {
+                if !self.old_obj.is_null() {
+                    SelectObject(self.mem_dc, self.old_obj);
+                }
+                if !self.hbm.is_null() {
+                    DeleteObject(self.hbm);
+                }
+                DeleteDC(self.mem_dc);
+            }
+        }
     }
 }
 
@@ -1355,8 +1477,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_LBUTTONUP => {
             if !APP_PTR.is_null() {
-                let x = (lparam & 0xFFFF) as i16 as f32;
-                let y = ((lparam >> 16) & 0xFFFF) as i16 as f32;
+                let s = dpi_scale();
+                let x = (lparam & 0xFFFF) as i16 as f32 / s;
+                let y = ((lparam >> 16) & 0xFFFF) as i16 as f32 / s;
                 (*APP_PTR).on_click(x, y);
             }
             0
@@ -1412,6 +1535,18 @@ fn wide_null(s: &str) -> Vec<u16> {
 
 fn main() {
     unsafe {
+        // 1. Unlock native Per-Monitor V2 HiDPI sharpness (no blurry Windows DWM upscaling!)
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let sys_dpi = GetDpiForSystem().max(96) as f32;
+        let scale = (sys_dpi / 96.0).clamp(1.0, 3.0);
+        set_dpi_scale(scale);
+
+        // 2. Request 1ms Windows multimedia timer resolution so SetTimer(15ms) runs at TRUE 60+ FPS instead of 32 FPS!
+        timeBeginPeriod(1);
+
+        let phys_w = (CANVAS_W as f32 * scale).round() as u32;
+        let phys_h = (CANVAS_H as f32 * scale).round() as u32;
+
         let hinst = GetModuleHandleW(null());
         let cls_name = wide_null("JarvisFullRustNotchClass");
         let wc = WNDCLASSW {
@@ -1429,28 +1564,29 @@ fn main() {
             cls_name.as_ptr(),
             wide_null("JARVIS Notch").as_ptr(),
             WS_POPUP,
-            (screen_w - CANVAS_W as i32) / 2,
+            (screen_w - phys_w as i32) / 2,
             0,
-            CANVAS_W as i32,
-            CANVAS_H as i32,
+            phys_w as i32,
+            phys_h as i32,
             null_mut(),
             null_mut(),
             hinst,
             null(),
         );
         if hwnd.is_null() {
+            timeEndPeriod(1);
             return;
         }
 
         // Global Ctrl+/ hotkey toggles the Dashboard
         RegisterHotKey(hwnd, HOTKEY_DASHBOARD, MOD_CONTROL, VK_OEM_2 as u32);
 
-        let mut app = Box::new(NotchApp::new(hwnd, screen_w));
+        let mut app = Box::new(NotchApp::new(hwnd, screen_w, phys_w, phys_h));
         app.render();
         APP_PTR = Box::into_raw(app);
 
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetTimer(hwnd, TIMER_ID, 16, None);
+        SetTimer(hwnd, TIMER_ID, 15, None);
         trim_process_working_set();
 
         let mut msg: MSG = zeroed();
@@ -1463,5 +1599,6 @@ fn main() {
             let _ = Box::from_raw(APP_PTR);
             APP_PTR = null_mut();
         }
+        timeEndPeriod(1);
     }
 }

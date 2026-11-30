@@ -22,6 +22,8 @@ pub struct MediaSnapshot {
     pub dur_sec: f32,
     #[serde(default)]
     pub palette: Vec<[u8; 3]>,
+    #[serde(default)]
+    pub cover_seq: u64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -66,6 +68,7 @@ pub struct BridgeState {
 
 pub struct JarvisBridge {
     pub state: Arc<Mutex<BridgeState>>,
+    pub cover_png: Arc<Mutex<Option<(u64, Vec<u8>)>>>,
     pub chat_reply: Arc<Mutex<Option<(String, String)>>>,
     pub chat_busy: Arc<Mutex<bool>>,
 }
@@ -73,25 +76,52 @@ pub struct JarvisBridge {
 impl JarvisBridge {
     pub fn start() -> Self {
         let state = Arc::new(Mutex::new(BridgeState::default()));
+        let cover_png = Arc::new(Mutex::new(None));
         let chat_reply = Arc::new(Mutex::new(None));
         let chat_busy = Arc::new(Mutex::new(false));
 
         let st_bg = Arc::clone(&state);
-        thread::spawn(move || loop {
-            if let Some(body) = http_request("GET", "/state", None, 900) {
-                if let Ok(parsed) = serde_json::from_str::<BridgeState>(&body) {
-                    if let Ok(mut guard) = st_bg.lock() {
-                        *guard = parsed;
+        let cov_bg = Arc::clone(&cover_png);
+        thread::spawn(move || {
+            let mut last_cov_seq: u64 = 0;
+            loop {
+                if let Some(body) = http_request("GET", "/state", None, 900) {
+                    if let Ok(parsed) = serde_json::from_str::<BridgeState>(&body) {
+                        let cov_seq = parsed.media.cover_seq;
+                        if let Ok(mut guard) = st_bg.lock() {
+                            *guard = parsed;
+                        }
+                        if cov_seq > 0 && cov_seq != last_cov_seq {
+                            if let Some(bytes) = http_get_bytes("/cover.png", 1500) {
+                                if bytes.len() > 64 {
+                                    if let Ok(mut cg) = cov_bg.lock() {
+                                        *cg = Some((cov_seq, bytes));
+                                    }
+                                    last_cov_seq = cov_seq;
+                                }
+                            }
+                        }
                     }
                 }
+                thread::sleep(Duration::from_millis(550));
             }
-            thread::sleep(Duration::from_millis(650));
         });
 
         Self {
             state,
+            cover_png,
             chat_reply,
             chat_busy,
+        }
+    }
+
+    pub fn take_new_cover(&self, cur_seq: u64) -> Option<(u64, Vec<u8>)> {
+        let g = self.cover_png.lock().ok()?;
+        let (seq, bytes) = g.as_ref()?;
+        if *seq != cur_seq {
+            Some((*seq, bytes.clone()))
+        } else {
+            None
         }
     }
 
@@ -181,4 +211,25 @@ fn http_request(method: &str, path: &str, body: Option<&str>, timeout_ms: u64) -
     let text = String::from_utf8_lossy(&raw);
     let idx = text.find("\r\n\r\n")?;
     Some(text[idx + 4..].to_string())
+}
+
+fn http_get_bytes(path: &str, timeout_ms: u64) -> Option<Vec<u8>> {
+    let mut stream = TcpStream::connect_timeout(
+        &"127.0.0.1:18765".parse().ok()?,
+        Duration::from_millis(300),
+    )
+    .ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(timeout_ms)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
+    let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    stream.write_all(req.as_bytes()).ok()?;
+
+    let mut raw = Vec::with_capacity(16384);
+    let _ = stream.read_to_end(&mut raw);
+    let sep = b"\r\n\r\n";
+    let pos = raw.windows(4).position(|w| w == sep)?;
+    if !raw[..pos].starts_with(b"HTTP/1.1 200") {
+        return None;
+    }
+    Some(raw[pos + 4..].to_vec())
 }

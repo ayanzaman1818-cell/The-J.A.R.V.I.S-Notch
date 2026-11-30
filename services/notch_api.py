@@ -64,6 +64,178 @@ class _RustNotchRuntime:
         self._toast_seq = 0
         self._media_cache: dict[str, Any] = {"playing": False, "track": "", "source": ""}
         self._media_ts = 0.0
+        self._cover_track = ""
+        self._cover_png: bytes = b""
+        self._cover_seq = 0
+        self._cover_palette: list[list[int]] = [[56, 189, 248], [168, 85, 247], [52, 211, 153]]
+        self._cover_inflight: set[str] = set()
+        self._cover_cache: dict[str, tuple[bytes, list[list[int]]]] = {}
+
+    @staticmethod
+    def _fetch_gsmtc_thumbnail_bytes() -> bytes:
+        """Read exact lossless album cover directly from Windows GSMTC (Spotify/Apple Music/Chrome)."""
+        if os.name != "nt":
+            return b""
+        try:
+            import base64 as _b64
+
+            ps_script = (
+                "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+                "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { "
+                "$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and "
+                "$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; "
+                "function Await($t, $r) { $m = $asTaskGeneric.MakeGenericMethod($r); $nt = $m.Invoke($null, @($t)); "
+                "$nt.Wait(-1) | Out-Null; $nt.Result }; "
+                "[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime] | Out-Null; "
+                "[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime] | Out-Null; "
+                "[Windows.Storage.Streams.IRandomAccessStreamWithContentType,Windows.Storage.Streams,ContentType=WindowsRuntime] | Out-Null; "
+                "$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) "
+                "([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]); "
+                "$s = $mgr.GetCurrentSession(); "
+                "if (-not $s) { $all = $mgr.GetSessions(); if ($all -and $all.Count -gt 0) { $s = $all[0] } }; "
+                "if ($s) { "
+                "$mp = Await ($s.TryGetMediaPropertiesAsync()) "
+                "([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); "
+                "if ($mp -and $mp.Thumbnail) { "
+                "$st = Await ($mp.Thumbnail.OpenReadAsync()) "
+                "([Windows.Storage.Streams.IRandomAccessStreamWithContentType]); "
+                "$asStream = ([System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsStreamForRead' -and $_.GetParameters().Count -eq 1 })[0]; "
+                "$net = $asStream.Invoke($null, @($st)); "
+                "$ms = New-Object System.IO.MemoryStream; $net.CopyTo($ms); "
+                "Write-Output ([Convert]::ToBase64String($ms.ToArray())) "
+                "} }"
+            )
+            enc = _b64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", enc],
+                capture_output=True,
+                text=True,
+                timeout=4,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            b64_out = (res.stdout or "").strip()
+            if len(b64_out) > 200:
+                return _b64.b64decode(b64_out)
+        except Exception:
+            pass
+        return b""
+
+    @staticmethod
+    def _build_squircle_png_and_palette(raw_bytes: bytes) -> tuple[bytes, list[list[int]]]:
+        """Crop to centered square, Lanczos-resize to 168x168, apply continuous superellipse squircle mask, and extract 3 vibrant colors."""
+        import io
+        from PIL import Image, ImageEnhance, ImageFilter
+
+        palette: list[list[int]] = [[56, 189, 248], [168, 85, 247], [52, 211, 153]]
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+        # Extract vibrant 3-color palette
+        try:
+            rgb = img.convert("RGB").resize((24, 24)).filter(ImageFilter.GaussianBlur(radius=3))
+            rgb = ImageEnhance.Color(rgb).enhance(1.65)
+            rgb = ImageEnhance.Brightness(rgb).enhance(1.18)
+            pts = [(6, 8), (12, 12), (18, 16)]
+            ext: list[list[int]] = []
+            for sx, sy in pts:
+                r, g, b = rgb.getpixel((sx, sy))
+                if max(r, g, b) < 110:
+                    r = min(255, int(r * 1.6 + 55))
+                    g = min(255, int(g * 1.6 + 55))
+                    b = min(255, int(b * 1.6 + 55))
+                ext.append([int(r), int(g), int(b)])
+            if len(ext) == 3:
+                palette = ext
+        except Exception:
+            pass
+
+        # Center-crop square and supersample-resize
+        w, h = img.size
+        side = min(w, h)
+        left = (w - side) // 2
+        top = (h - side) // 2
+        sq = img.crop((left, top, left + side, top + side)).resize((168, 168), Image.Resampling.LANCZOS)
+
+        # Continuous-curvature iOS superellipse squircle mask (|x|^4.6 + |y|^4.6 <= 1) with 2x AA
+        sz = 168
+        half = (sz - 1) * 0.5
+        mask = Image.new("L", (sz, sz), 0)
+        mpix = mask.load()
+        for y in range(sz):
+            ny = abs((y - half) / half)
+            ny46 = ny ** 4.6
+            for x in range(sz):
+                nx = abs((x - half) / half)
+                d = nx ** 4.6 + ny46
+                if d <= 0.94:
+                    mpix[x, y] = 255
+                elif d < 1.03:
+                    a = int(max(0.0, min(1.0, (1.03 - d) / 0.09)) * 255.0)
+                    mpix[x, y] = a
+        sq.putalpha(mask)
+        buf = io.BytesIO()
+        sq.save(buf, format="PNG", optimize=True)
+        return buf.getvalue(), palette
+
+    def _ensure_cover_async(self, track: str) -> None:
+        clean = (track or "").strip()
+        if not clean or clean == self._cover_track:
+            return
+        if clean in self._cover_cache:
+            png_b, pal = self._cover_cache[clean]
+            self._cover_track = clean
+            self._cover_png = png_b
+            self._cover_palette = pal
+            self._cover_seq += 1
+            return
+        if clean in self._cover_inflight:
+            return
+        self._cover_inflight.add(clean)
+
+        def _worker() -> None:
+            import re as _re
+            from urllib.parse import quote
+            import httpx
+
+            raw = b""
+            try:
+                raw = self._fetch_gsmtc_thumbnail_bytes()
+                if not raw:
+                    q = _re.sub(r"\([^)]*\)|\[[^\]]*\]", "", clean).replace(" - ", " ").strip()
+                    with httpx.Client(timeout=4.0) as client:
+                        r_dz = client.get(f"https://api.deezer.com/search?q={quote(q)}&limit=1")
+                        if r_dz.status_code == 200:
+                            dz = (r_dz.json() or {}).get("data") or []
+                            if dz:
+                                alb = dz[0].get("album") or {}
+                                url = str(alb.get("cover_big") or alb.get("cover_medium") or alb.get("cover") or "")
+                                if url:
+                                    ar = client.get(url)
+                                    if ar.status_code == 200:
+                                        raw = ar.content
+                        if not raw:
+                            r_it = client.get(f"https://itunes.apple.com/search?term={quote(q)}&media=music&limit=1")
+                            if r_it.status_code == 200:
+                                res = (r_it.json() or {}).get("results") or []
+                                if res:
+                                    url = str(res[0].get("artworkUrl100") or "").replace("100x100bb", "600x600bb")
+                                    if url:
+                                        ar = client.get(url)
+                                        if ar.status_code == 200:
+                                            raw = ar.content
+                if raw:
+                    png_b, pal = self._build_squircle_png_and_palette(raw)
+                    if len(self._cover_cache) >= 24:
+                        self._cover_cache.pop(next(iter(self._cover_cache)))
+                    self._cover_cache[clean] = (png_b, pal)
+                    self._cover_track = clean
+                    self._cover_png = png_b
+                    self._cover_palette = pal
+                    self._cover_seq += 1
+            except Exception:
+                pass
+            finally:
+                self._cover_inflight.discard(clean)
+
+        threading.Thread(target=_worker, name="jarvis-cover-art", daemon=True).start()
 
     def _current_model_label(self) -> str:
         cur = (config.LLM_MODEL or "").strip()
@@ -116,6 +288,7 @@ class _RustNotchRuntime:
         # Synced lyrics for active track
         lyr_hdr, lyr_cur, lyr_nxt = "", "", ""
         if playing and track:
+            self._ensure_cover_async(track)
             if " - " in track:
                 art, song = (x.strip() for x in track.split(" - ", 1))
             else:
@@ -134,7 +307,8 @@ class _RustNotchRuntime:
                 "source": str(media.get("source") or ""),
                 "pos_sec": round(float(pos_s), 2),
                 "dur_sec": round(float(dur_s), 2),
-                "palette": [[56, 189, 248], [168, 85, 247], [52, 211, 153]],
+                "palette": self._cover_palette,
+                "cover_seq": self._cover_seq,
             },
             "weather": {
                 "ok": bool(w.get("ok")),
@@ -216,6 +390,17 @@ class _RustNotchRuntime:
                     self._send_json(200, {"ok": True})
                 elif self.path == "/state":
                     self._send_json(200, runtime.build_state_payload())
+                elif self.path.startswith("/cover.png"):
+                    png_b = runtime._cover_png
+                    if png_b:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "image/png")
+                        self.send_header("Content-Length", str(len(png_b)))
+                        self.end_headers()
+                        self.wfile.write(png_b)
+                    else:
+                        self.send_response(204)
+                        self.end_headers()
                 else:
                     self._send_json(404, {"error": "not_found"})
 
