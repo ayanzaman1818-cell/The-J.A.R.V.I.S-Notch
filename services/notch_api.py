@@ -258,22 +258,116 @@ class _RustNotchRuntime:
         return new_lbl
 
     def _query_now_playing_fast(self) -> dict[str, Any]:
+        """Fast Win32 EnumWindows check for Spotify / Apple Music / Browser media (zero PowerShell spawn)."""
         now = time.time()
-        if now - self._media_ts < 2.0:
+        if now - self._media_ts < 1.2:
             return self._media_cache
         self._media_ts = now
+        if os.name != "nt":
+            return self._media_cache
         try:
-            from tools.spotify import spotify_now_playing_sync
+            import ctypes
+            from ctypes import wintypes
 
-            info = spotify_now_playing_sync()
-            if info and info.get("playing"):
-                self._media_cache = {
-                    "playing": True,
-                    "track": str(info.get("track") or ""),
-                    "source": str(info.get("source") or "Spotify"),
-                }
-            else:
-                self._media_cache = {"playing": False, "track": "", "source": ""}
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+            user32.EnumWindows.restype = wintypes.BOOL
+            user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+            user32.GetWindowTextLengthW.restype = ctypes.c_int
+            user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            user32.GetWindowTextW.restype = ctypes.c_int
+            user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            user32.GetClassNameW.restype = ctypes.c_int
+            user32.IsWindowVisible.argtypes = [wintypes.HWND]
+            user32.IsWindowVisible.restype = wintypes.BOOL
+
+            spotify_titles: list[str] = []
+            apple_titles: list[str] = []
+            browser_items: list[tuple[str, str]] = []
+            cls_buf = ctypes.create_unicode_buffer(128)
+
+            def _cb(hwnd: int, _lp: int) -> bool:
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length <= 0:
+                    return True
+                user32.GetClassNameW(hwnd, cls_buf, 128)
+                cname = cls_buf.value
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                title = buf.value.strip()
+                if not title:
+                    return True
+                t_low = title.lower()
+
+                if cname in ("iTunes", "ApplicationFrameWindow", "WinUIDesktopWin32WindowClass") and (
+                    "apple music" in t_low or "itunes" in t_low
+                ):
+                    if " - " in title:
+                        cleaned = title.replace(" - Apple Music", "").replace(" - iTunes", "").strip()
+                        if cleaned:
+                            apple_titles.append(cleaned)
+                    return True
+
+                if not cname.startswith("Chrome_WidgetWin"):
+                    return True
+                if t_low in ("spotify", "spotify free", "spotify premium"):
+                    spotify_titles.append("PAUSED")
+                elif " - " in title:
+                    if not any(
+                        b in t_low
+                        for b in (
+                            "google chrome",
+                            "microsoft edge",
+                            "mozilla firefox",
+                            "visual studio code",
+                            "antigravity",
+                            "discord",
+                            "lm studio",
+                            "telegram",
+                        )
+                    ):
+                        spotify_titles.insert(0, title)
+                    elif user32.IsWindowVisible(hwnd) and (
+                        "youtube music" in t_low
+                        or " - youtube" in t_low
+                        or "soundcloud" in t_low
+                        or "apple music" in t_low
+                    ):
+                        if "apple music" in t_low:
+                            lbl = "Apple Music"
+                        elif "youtube music" in t_low:
+                            lbl = "YouTube Music"
+                        elif "soundcloud" in t_low:
+                            lbl = "SoundCloud"
+                        else:
+                            lbl = "YouTube"
+                        cleaned = (
+                            title.replace(" - YouTube Music", "")
+                            .replace(" - YouTube", "")
+                            .replace(" - Apple Music", "")
+                            .replace(" - SoundCloud", "")
+                            .replace(" - Google Chrome", "")
+                            .replace(" - Microsoft Edge", "")
+                            .strip()
+                        )
+                        browser_items.append((cleaned, lbl))
+                return True
+
+            user32.EnumWindows(WNDENUMPROC(_cb), 0)
+
+            for st in spotify_titles:
+                if st != "PAUSED":
+                    self._media_cache = {"playing": True, "track": st, "source": "Spotify"}
+                    return self._media_cache
+            if apple_titles:
+                self._media_cache = {"playing": True, "track": apple_titles[0], "source": "Apple Music"}
+                return self._media_cache
+            if browser_items:
+                bt, bl = browser_items[0]
+                self._media_cache = {"playing": True, "track": bt, "source": bl}
+                return self._media_cache
+            self._media_cache = {"playing": False, "track": "", "source": ""}
         except Exception:
             pass
         return self._media_cache
