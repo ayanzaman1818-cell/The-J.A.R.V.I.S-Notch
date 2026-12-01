@@ -915,10 +915,37 @@ class SyncedLyricsTracker:
                             break
                     prog = (w_idx + 1.0) / max(1.0, float(len(word_timings)))
                     return "synced", cur or "♪  •  ♪", nxt, prog
-                # Line-only LRC -> return 1.0 so the whole active line glows cleanly in exact sync with Spotify (no fake word drift!)
-                return "synced", cur or "♪  •  ♪", nxt, 1.0
+                # Line-only LRC -> compute true elapsed line progress (0.0 -> 1.0) from exact LRC start..next timestamps
+                nxt_ts = lines[idx + 1][0] if (idx + 1 < len(lines)) else (cur_ts + 4.2)
+                span = max(1.0, min(9.0, float(nxt_ts - cur_ts)))
+                sung_span = max(0.85, span * 0.86)
+                line_prog = max(0.0, min(1.0, (eff_pos - cur_ts) / sung_span))
+                return "synced", cur or "♪  •  ♪", nxt, line_prog
             first = lines[0][1] if lines else ""
-            return "synced", "♪  •  ♪", first, 1.0
+            return "synced", "♪  •  ♪", first, 0.0
+
+    def get_line_duration_at(
+        self, artist: str, title: str, pos_sec: float, offset_sec: float = 0.0
+    ) -> float:
+        """Return exact duration (seconds) of the active LRC line for smooth 60fps phonetic word sweep."""
+        key = f"{artist.strip().lower()}||{title.strip().lower()}"
+        with self._lock:
+            entry = self._cache.get(key)
+        if not entry or entry.get("status") != "synced":
+            return 3.5
+        lines = entry.get("synced") or []
+        eff_pos = pos_sec + offset_sec
+        idx = -1
+        for i, row in enumerate(lines):
+            if row[0] <= eff_pos:
+                idx = i
+            else:
+                break
+        if 0 <= idx < len(lines):
+            cur_ts = float(lines[idx][0])
+            nxt_ts = float(lines[idx + 1][0]) if (idx + 1 < len(lines)) else (cur_ts + 4.2)
+            return round(max(1.0, min(9.0, nxt_ts - cur_ts)), 2)
+        return 3.5
         if status == "plain":
             pl: list[str] = entry["plain"]
             return "plain", pl[0] if pl else "", pl[1] if len(pl) > 1 else "", 1.0

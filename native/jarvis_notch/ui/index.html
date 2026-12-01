@@ -369,7 +369,7 @@
 
         <!-- PAGE 2: SYNCED LIVE KARAOKE LYRICS -->
         <section id="page-lyrics" class="page hidden">
-          <div class="page-hdr">
+          <div class="page-hdr lyr-top-hdr">
             <button class="nav-pill" data-nav="dashboard">← Home</button>
             <div class="lyr-hdr-mid">
               <img id="lyr-cover" class="lyr-cover hidden" alt="" />
@@ -386,10 +386,15 @@
             <div id="lyr-active" class="lyr-active">Waiting for synced lyrics...</div>
             <div id="lyr-next" class="lyr-next ellipsis"></div>
           </div>
-          <div class="lyr-footer">
-            <button class="tr-btn" data-media="prev_track"></button>
-            <button class="tr-btn primary" data-media="play_pause"></button>
-            <button class="tr-btn" data-media="next_track"></button>
+          <div class="lyr-bottom">
+            <div id="lyr-seek-bar" class="seek-bar lyr-seek">
+              <div id="lyr-seek-fill" class="seek-fill"></div>
+            </div>
+            <div class="lyr-footer">
+              <button class="tr-btn sm" data-media="prev_track"></button>
+              <button class="tr-btn sm primary" id="lyr-play-btn" data-media="play_pause"></button>
+              <button class="tr-btn sm" data-media="next_track"></button>
+            </div>
           </div>
         </section>
 

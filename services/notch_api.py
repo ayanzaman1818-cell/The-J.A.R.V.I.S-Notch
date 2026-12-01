@@ -786,12 +786,13 @@ class _RustNotchRuntime:
             artist, song = source, track
 
         # Synced Karaoke Lyrics
-        lyr_hdr, lyr_cur, lyr_nxt, lyr_prog, lyr_status = "", "", "", 0.0, "idle"
+        lyr_hdr, lyr_cur, lyr_nxt, lyr_prog, lyr_dur, lyr_status = "", "", "", 0.0, 3.5, "idle"
         if (playing or paused_grace) and track:
             self._ensure_cover_async(track)
             lyr_status, cur_ln, nxt_ln, prog_ln = self._lyrics.get_lines_at(
                 artist, song, pos_s, duration_sec=dur_s, offset_sec=self._lyrics_offset_sec
             )
+            lyr_dur = self._lyrics.get_line_duration_at(artist, song, pos_s, offset_sec=self._lyrics_offset_sec)
             lyr_hdr = f"{song} · {artist}" if artist else song
             lyr_cur = cur_ln or ""
             lyr_nxt = nxt_ln or ""
@@ -859,6 +860,7 @@ class _RustNotchRuntime:
                 "active_line": lyr_cur,
                 "next_line": lyr_nxt,
                 "progress": lyr_prog,
+                "line_dur": lyr_dur,
                 "offset_sec": round(self._lyrics_offset_sec, 1),
                 "status": str(lyr_status or "idle"),
             },
