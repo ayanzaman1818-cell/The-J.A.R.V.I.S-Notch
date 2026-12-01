@@ -130,16 +130,19 @@
   let chimeTimer = null;
   let tuckedDodge = false;
 
-  // 60fps Audio Visualizer smoothing arrays
-  const visBars = [0.15, 0.2, 0.25, 0.22, 0.18, 0.14];
+  // 60fps Audio Visualizer smoothing arrays & living album gradient phase
+  const visBars = [0.16, 0.22, 0.26, 0.23, 0.19, 0.15];
   const callBars = [0.12, 0.12, 0.12, 0.12, 0.12, 0.12];
-  let visPhase = 0, callPhase = 0, orbPhase = 0;
+  let smoothSpk = 0, smoothMic = 0;
+  let visPhase = 0, callPhase = 0, orbPhase = 0, gradPhase = 0;
 
   // DOM refs
   const bgPath = document.getElementById("island-bg-path");
   const clipPathEl = document.getElementById("island-clip-path");
+  const ambientGroup = document.getElementById("ambient-group");
   const glow1 = document.getElementById("ambient-glow-1");
   const glow2 = document.getElementById("ambient-glow-2");
+  const glow3 = document.getElementById("ambient-glow-3");
   const shell = document.getElementById("notch-shell");
   const pillLayer = document.getElementById("pill-layer");
   const pagesLayer = document.getElementById("pages-layer");
@@ -154,7 +157,10 @@
   }
 
   // ================= SILKY ZERO-BOUNCE MORPH ENGINE =================
-  function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
+  function easeSilky(t) {
+    // Quintic ease-out: super lush, slow settle, zero bounce
+    return 1 - Math.pow(1 - t, 5);
+  }
 
   function resolveSizeKey(st) {
     if (st === "chat" && hasMessages) return "chat_active";
@@ -165,7 +171,7 @@
     return st;
   }
 
-  function setState(next, durMs = 340) {
+  function setState(next, durMs = 520) {
     if (state === next && next !== "dashboard" && next !== "chat") return;
     const prev = state;
     if (prev === "tools" && next !== "tools") stopMirrorCamera();
@@ -185,8 +191,11 @@
       startW = curW; startH = curH;
       targetW = tw; targetH = th;
       animStart = performance.now();
-      animDur = durMs;
-      ipc({ cmd: "bounds", w: tw, h: th, expanded: EXPANDED.has(next), pinned });
+      // Slower, silkier durations (zero snap, zero bounce)
+      const isExp = EXPANDED.has(next);
+      const wasExp = EXPANDED.has(prev);
+      animDur = Math.max(durMs, isExp || wasExp ? 540 : 450);
+      ipc({ cmd: "bounds", w: tw, h: th, expanded: isExp, pinned });
     }
 
     syncVisibleLayers();
@@ -265,17 +274,25 @@
       }
     }
 
-    // Interior ambient album glow ONLY on DashboardMusic & Lyrics
-    const showGlow = (state === "dashboard" && resolveSizeKey("dashboard") === "dashboard_music") || state === "lyrics";
-    if (showGlow && be && be.media && be.media.palette && be.media.palette.length >= 2) {
-      const [c0, c1] = be.media.palette;
-      glow1.setAttribute("fill", `rgba(${c0[0]},${c0[1]},${c0[2]},0.20)`);
-      glow2.setAttribute("fill", `rgba(${c1[0]},${c1[1]},${c1[2]},0.14)`);
-      glow1.setAttribute("opacity", "1");
-      glow2.setAttribute("opacity", "1");
+    // Smooth living interior album gradient opacity & colors (Idle/Hover Music, DashboardMusic, and especially Lyrics!)
+    const isMusicPill = state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock";
+    const isDashMusic = state === "dashboard" && resolveSizeKey("dashboard") === "dashboard_music";
+    const isLyrics = state === "lyrics";
+    const hasMusic = Boolean(be && be.media && (be.media.playing || be.media.paused_grace));
+    if (hasMusic && (isLyrics || isDashMusic || isMusicPill) && be.media.palette && be.media.palette.length >= 3) {
+      const [c0, c1, c2] = be.media.palette;
+      const col0 = `rgb(${c0[0]},${c0[1]},${c0[2]})`;
+      const col1 = `rgb(${c1[0]},${c1[1]},${c1[2]})`;
+      const col2 = `rgb(${c2[0]},${c2[1]},${c2[2]})`;
+      document.getElementById("ag1-s0").setAttribute("stop-color", col0);
+      document.getElementById("ag1-s1").setAttribute("stop-color", col0);
+      document.getElementById("ag2-s0").setAttribute("stop-color", col1);
+      document.getElementById("ag2-s1").setAttribute("stop-color", col1);
+      document.getElementById("ag3-s0").setAttribute("stop-color", col2);
+      document.getElementById("ag3-s1").setAttribute("stop-color", col2);
+      ambientGroup.setAttribute("opacity", isLyrics ? "0.62" : (isDashMusic ? "0.42" : "0.26"));
     } else {
-      glow1.setAttribute("opacity", "0");
-      glow2.setAttribute("opacity", "0");
+      ambientGroup.setAttribute("opacity", "0");
     }
   }
 
@@ -336,21 +353,52 @@
   // Main 60fps animation frame
   function animLoop(now) {
     const t = Math.min(1, (now - animStart) / Math.max(1, animDur));
-    const e = easeOutQuart(t);
+    const e = easeSilky(t);
     curW = startW + (targetW - startW) * e;
     curH = startH + (targetH - startH) * e;
     updateIslandSVG(curW, curH);
 
-    // Update 60fps music & call visualizers
-    const dbSpk = hw.spk > 1e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(hw.spk) + 42) / 42)) : 0;
-    const dbMic = hw.mic > 1e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(hw.mic) + 42) / 42)) : 0;
-    visPhase += 0.11 + dbSpk * 0.22;
-    const shapes = [0.74, 0.94, 1.0, 0.92, 0.82, 0.70];
-    const offs = [0, 1.15, 2.35, 0.75, 1.95, 3.15];
+    // Smooth low-pass filtered WASAPI peaks (eliminates nervous jiggling!)
+    const rawSpk = hw.spk > 1e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(hw.spk) + 42) / 42)) : 0;
+    const rawMic = hw.mic > 1e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(hw.mic) + 42) / 42)) : 0;
+    smoothSpk += (rawSpk - smoothSpk) * (rawSpk > smoothSpk ? 0.22 : 0.08);
+    smoothMic += (rawMic - smoothMic) * (rawMic > smoothMic ? 0.24 : 0.10);
+
+    // Animate flowing Apple Music-style album mesh gradient smoothly inside the notch
+    if (ambientGroup.getAttribute("opacity") !== "0") {
+      const isLyrics = state === "lyrics";
+      const isDash = state === "dashboard";
+      gradPhase += isLyrics ? (0.011 + smoothSpk * 0.014) : (0.007 + smoothSpk * 0.008);
+      const cx = CANVAS_W * 0.5;
+      const spreadX = isLyrics ? curW * 0.34 : (isDash ? curW * 0.26 : curW * 0.32);
+      const baseY = curH * 0.52;
+      const spreadY = Math.max(14, curH * 0.28);
+      const anchorX = isDash ? (cx - curW * 0.18) : cx;
+
+      glow1.setAttribute("cx", (anchorX - spreadX * 0.55 + Math.cos(gradPhase) * spreadX * 0.55).toFixed(1));
+      glow1.setAttribute("cy", (baseY + Math.sin(gradPhase * 0.82) * spreadY).toFixed(1));
+      glow1.setAttribute("rx", (isLyrics ? 260 + smoothSpk * 45 : Math.max(110, curW * 0.34)).toFixed(1));
+      glow1.setAttribute("ry", (isLyrics ? 165 + smoothSpk * 30 : Math.max(55, curH * 1.15)).toFixed(1));
+
+      glow2.setAttribute("cx", (anchorX + spreadX * 0.35 + Math.sin(gradPhase * 0.74 + 1.8) * spreadX * 0.60).toFixed(1));
+      glow2.setAttribute("cy", (baseY + Math.cos(gradPhase * 0.91 + 0.9) * spreadY).toFixed(1));
+      glow2.setAttribute("rx", (isLyrics ? 275 + smoothSpk * 40 : Math.max(115, curW * 0.36)).toFixed(1));
+      glow2.setAttribute("ry", (isLyrics ? 175 + smoothSpk * 28 : Math.max(58, curH * 1.2)).toFixed(1));
+
+      glow3.setAttribute("cx", (cx + Math.cos(gradPhase * 0.63 + 3.4) * spreadX * 0.75).toFixed(1));
+      glow3.setAttribute("cy", (baseY + Math.sin(gradPhase * 0.68 + 2.5) * spreadY).toFixed(1));
+      glow3.setAttribute("rx", (isLyrics ? 240 + smoothSpk * 35 : Math.max(95, curW * 0.28)).toFixed(1));
+      glow3.setAttribute("ry", (isLyrics ? 150 + smoothSpk * 25 : Math.max(48, curH * 1.05)).toFixed(1));
+    }
+
+    // Velvet, fluid 6-bar music visualizer (smooth sine, slow organic phase, damped springs)
+    visPhase += 0.032 + smoothSpk * 0.055;
+    const shapes = [0.68, 0.92, 1.0, 0.90, 0.78, 0.64];
+    const offs = [0.0, 1.05, 2.1, 3.15, 4.2, 5.25];
     for (let i = 0; i < 6; i++) {
-      const wave = 0.32 + 0.68 * Math.abs(Math.sin(visPhase * (0.95 + i * 0.14) + offs[i]));
-      const target = Math.max(0.14, dbSpk * shapes[i] * wave);
-      visBars[i] += (target - visBars[i]) * (target > visBars[i] ? 0.55 : 0.22);
+      const wave = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(visPhase * (0.85 + i * 0.08) + offs[i]));
+      const target = Math.max(0.16, smoothSpk * shapes[i] * wave);
+      visBars[i] += (target - visBars[i]) * (target > visBars[i] ? 0.18 : 0.08);
     }
     if (state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock") {
       const pal = (be && be.media && be.media.palette && be.media.palette.length >= 3)
@@ -360,13 +408,13 @@
     }
 
     if (hw.callActive) {
-      callPhase += 0.14;
-      const myLvl = hw.callMuted ? 0 : dbMic;
+      callPhase += 0.05;
+      const myLvl = hw.callMuted ? 0 : smoothMic;
       for (let i = 0; i < 6; i++) {
-        const lvl = i < 3 ? myLvl : dbSpk;
-        const w = 0.35 + 0.65 * Math.abs(Math.sin(callPhase + i * 1.1));
-        const tgt = Math.max(0.12, lvl * w);
-        callBars[i] += (tgt - callBars[i]) * 0.45;
+        const lvl = i < 3 ? myLvl : smoothSpk;
+        const w = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(callPhase + i * 1.05));
+        const tgt = Math.max(0.14, lvl * w);
+        callBars[i] += (tgt - callBars[i]) * 0.20;
       }
       if (state === "idle_call" || state === "hover_call") {
         const myC = hw.callMuted ? [255, 69, 58] : [48, 209, 88];
@@ -379,9 +427,9 @@
     // Live karaoke vocal-energy glow
     if (state === "lyrics") {
       const lyrEl = document.getElementById("lyr-active");
-      const glowPx = Math.round(6 + dbSpk * 18);
+      const glowPx = Math.round(8 + smoothSpk * 20);
       const pal0 = (be && be.media && be.media.palette && be.media.palette[0]) || [56, 189, 248];
-      lyrEl.style.textShadow = `0 0 ${glowPx}px rgba(${pal0[0]},${pal0[1]},${pal0[2]},${(0.35 + dbSpk * 0.55).toFixed(2)})`;
+      lyrEl.style.textShadow = `0 0 ${glowPx}px rgba(${pal0[0]},${pal0[1]},${pal0[2]},${(0.40 + smoothSpk * 0.52).toFixed(2)})`;
     }
 
     drawVoiceOrb();
@@ -548,17 +596,17 @@
       }
     }
 
-    // Media info + marquee + progress + player badge
+    // Media info + song-only idle marquee (no artist name in idle pill) + progress + player badge
     const pal0 = (m.palette && m.palette[0]) || [56, 189, 248];
     const accent = `rgb(${pal0[0]},${pal0[1]},${pal0[2]})`;
     const miniTrack = document.getElementById("mini-track");
-    const trackText = m.track || "Now Playing";
+    const trackText = (m.song || m.track || "Now Playing").trim();
     if (miniTrack.textContent !== trackText) {
       miniTrack.textContent = trackText;
       const wrapW = document.getElementById("mini-marquee-wrap").clientWidth || 150;
       const over = miniTrack.scrollWidth - wrapW;
       if (over > 6) {
-        miniTrack.style.setProperty("--marq-dist", `-${over + 10}px`);
+        miniTrack.style.setProperty("--marq-dist", `-${over + 12}px`);
         miniTrack.classList.add("scrolling");
       } else {
         miniTrack.classList.remove("scrolling");

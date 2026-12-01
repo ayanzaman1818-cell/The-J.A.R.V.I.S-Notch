@@ -15,12 +15,28 @@
         <clipPath id="island-clip">
           <path id="island-clip-path" d="" />
         </clipPath>
+        <radialGradient id="alb-grad-1" cx="50%" cy="50%" r="50%">
+          <stop id="ag1-s0" offset="0%" stop-color="#38bdf8" stop-opacity="0.85" />
+          <stop id="ag1-s1" offset="52%" stop-color="#38bdf8" stop-opacity="0.32" />
+          <stop offset="100%" stop-color="#07080b" stop-opacity="0" />
+        </radialGradient>
+        <radialGradient id="alb-grad-2" cx="50%" cy="50%" r="50%">
+          <stop id="ag2-s0" offset="0%" stop-color="#a855f7" stop-opacity="0.80" />
+          <stop id="ag2-s1" offset="52%" stop-color="#a855f7" stop-opacity="0.28" />
+          <stop offset="100%" stop-color="#07080b" stop-opacity="0" />
+        </radialGradient>
+        <radialGradient id="alb-grad-3" cx="50%" cy="50%" r="50%">
+          <stop id="ag3-s0" offset="0%" stop-color="#34d399" stop-opacity="0.72" />
+          <stop id="ag3-s1" offset="52%" stop-color="#34d399" stop-opacity="0.24" />
+          <stop offset="100%" stop-color="#07080b" stop-opacity="0" />
+        </radialGradient>
       </defs>
       <path id="island-bg-path" d="" fill="#07080b" />
-      <!-- Strictly interior ambient album glow (never bleeds outside notch) -->
-      <g clip-path="url(#island-clip)">
-        <circle id="ambient-glow-1" cx="220" cy="68" r="110" fill="transparent" opacity="0" />
-        <circle id="ambient-glow-2" cx="350" cy="48" r="95" fill="transparent" opacity="0" />
+      <!-- Strictly interior living album-cover mesh gradient (never bleeds outside notch) -->
+      <g id="ambient-group" clip-path="url(#island-clip)" opacity="0">
+        <ellipse id="ambient-glow-1" cx="280" cy="70" rx="220" ry="145" fill="url(#alb-grad-1)" />
+        <ellipse id="ambient-glow-2" cx="480" cy="110" rx="230" ry="155" fill="url(#alb-grad-2)" />
+        <ellipse id="ambient-glow-3" cx="620" cy="60" rx="200" ry="135" fill="url(#alb-grad-3)" />
       </g>
     </svg>
 
