@@ -139,11 +139,13 @@
   let chimeTimer = null;
   let tuckedDodge = false;
 
-  // 60fps Audio Visualizer smoothing arrays, living album gradient & scrolling lyrics reel state
+  // 60fps Audio Visualizer smoothing arrays, 3-band DSP (Bass/Mid/Treble), living album gradient & scrolling lyrics reel
   const visBars = [0.16, 0.22, 0.26, 0.23, 0.19, 0.15];
   const callBars = [0.12, 0.12, 0.12, 0.12, 0.12, 0.12];
   let smoothSpk = 0, avgSpk = 0, smoothMic = 0;
-  let visPhase = 0, callPhase = 0, orbPhase = 0, gradPhase = 0;
+  let smBass = 0, smMid = 0, smTreble = 0, avgBass = 0, avgTreble = 0;
+  let visPhase = 0, callPhase = 0, orbPhase = 0;
+  let bassPhase = 0, midPhase = 0, trebPhase = 0;
   let lastReelKey = "", lastReelIdx = -99;
   let reelLineEls = [];
 
@@ -370,56 +372,93 @@
     curH = startH + (targetH - startH) * e;
     updateIslandSVG(curW, curH);
 
-    // Volume-compensated live WASAPI dB metering (-54 dB .. -1 dB) with studio VU fast-attack / silky-decay
-    const compSpk = hw.muted ? 0 : (hw.spk / Math.max(0.16, hw.vol || 0.5));
+    // Volume-compensated live WASAPI peak + real 3-band WASAPI Loopback DSP (Bass / Mids / Treble)
+    const volComp = Math.max(0.16, hw.vol || 0.5);
+    const compSpk = hw.muted ? 0 : (hw.spk / volComp);
     const rawSpk = compSpk > 1.5e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(compSpk) + 54) / 53)) : 0;
     const rawMic = hw.mic > 1.5e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(hw.mic) + 48) / 47)) : 0;
-    // Fast attack on beats (0.48), smooth glide on release (0.14) -> LIVE & punchy without nervous jiggling
     smoothSpk += (rawSpk - smoothSpk) * (rawSpk > smoothSpk ? 0.48 : 0.14);
     avgSpk += (rawSpk - avgSpk) * 0.04;
     const beatPunch = Math.max(0, Math.min(0.45, (rawSpk - avgSpk) * 1.8));
     smoothMic += (rawMic - smoothMic) * (rawMic > smoothMic ? 0.40 : 0.14);
 
-    // Animate flowing Apple Music-style album mesh gradient smoothly inside the notch
+    // Real 3-band loopback energy (auto-falls back cleanly to scalar peak if loopback is quiet)
+    const rawB = hw.muted ? 0 : Math.min(1, ((hw.bass || 0) / volComp) * 1.15);
+    const rawM = hw.muted ? 0 : Math.min(1, ((hw.mid || 0) / volComp) * 1.15);
+    const rawT = hw.muted ? 0 : Math.min(1, ((hw.treble || 0) / volComp) * 1.25);
+    const hasLoopback = (rawB + rawM + rawT) > 0.008;
+    const tgtB = hasLoopback ? rawB : smoothSpk;
+    const tgtM = hasLoopback ? rawM : smoothSpk * 0.85;
+    const tgtT = hasLoopback ? rawT : beatPunch * 1.4;
+
+    smBass += (tgtB - smBass) * (tgtB > smBass ? 0.42 : 0.11);
+    smMid += (tgtM - smMid) * (tgtM > smMid ? 0.34 : 0.12);
+    smTreble += (tgtT - smTreble) * (tgtT > smTreble ? 0.52 : 0.16);
+    avgBass += (smBass - avgBass) * 0.045;
+    avgTreble += (smTreble - avgTreble) * 0.06;
+    const kickHit = Math.max(0, Math.min(0.65, (smBass - avgBass) * 2.4));
+    const trebSpark = Math.max(0, Math.min(0.65, (smTreble - avgTreble) * 2.6));
+
+    // Animate 3-orb album mesh gradient driven by REAL Bass kicks, Vocals/Mids, and Treble shimmer!
     if (ambientGroup.getAttribute("opacity") !== "0") {
       const isLyrics = state === "lyrics";
       const isDash = state === "dashboard";
-      gradPhase += isLyrics ? (0.011 + smoothSpk * 0.016) : (0.007 + smoothSpk * 0.010);
+      const boost = isLyrics ? 1.35 : (isDash ? 1.0 : 0.75);
+
+      // Each band drives its own orb's velocity, orbit & swell!
+      bassPhase += (0.006 + smBass * 0.022 + kickHit * 0.065) * boost;
+      midPhase += (0.008 + smMid * 0.026) * boost;
+      trebPhase += (0.012 + smTreble * 0.038 + trebSpark * 0.085) * boost;
+
       const cx = CANVAS_W * 0.5;
-      const spreadX = isLyrics ? curW * 0.34 : (isDash ? curW * 0.26 : curW * 0.32);
+      const spreadX = isLyrics ? curW * 0.36 : (isDash ? curW * 0.28 : curW * 0.34);
       const baseY = curH * 0.52;
-      const spreadY = Math.max(14, curH * 0.28);
-      const anchorX = isDash ? (cx - curW * 0.18) : cx;
+      const spreadY = Math.max(14, curH * 0.32);
+      const anchorX = isDash ? (cx - curW * 0.16) : cx;
 
-      glow1.setAttribute("cx", (anchorX - spreadX * 0.55 + Math.cos(gradPhase) * spreadX * 0.55).toFixed(1));
-      glow1.setAttribute("cy", (baseY + Math.sin(gradPhase * 0.82) * spreadY).toFixed(1));
-      glow1.setAttribute("rx", (isLyrics ? 260 + smoothSpk * 45 : Math.max(110, curW * 0.34)).toFixed(1));
-      glow1.setAttribute("ry", (isLyrics ? 165 + smoothSpk * 30 : Math.max(55, curH * 1.15)).toFixed(1));
+      // Orb 1 (Primary Album Color — BASS / KICKS): surges outward & glides on every bass drum hit
+      const bPulse = (smBass * 0.35 + kickHit * 0.65) * boost;
+      glow1.setAttribute("cx", (anchorX - spreadX * 0.48 + Math.cos(bassPhase) * spreadX * (0.48 + bPulse * 0.28)).toFixed(1));
+      glow1.setAttribute("cy", (baseY + Math.sin(bassPhase * 0.85) * spreadY * (0.8 + bPulse * 0.45)).toFixed(1));
+      glow1.setAttribute("rx", ((isLyrics ? 235 : Math.max(105, curW * 0.32)) * (1 + bPulse * 0.42)).toFixed(1));
+      glow1.setAttribute("ry", ((isLyrics ? 150 : Math.max(52, curH * 1.1)) * (1 + bPulse * 0.46)).toFixed(1));
 
-      glow2.setAttribute("cx", (anchorX + spreadX * 0.35 + Math.sin(gradPhase * 0.74 + 1.8) * spreadX * 0.60).toFixed(1));
-      glow2.setAttribute("cy", (baseY + Math.cos(gradPhase * 0.91 + 0.9) * spreadY).toFixed(1));
-      glow2.setAttribute("rx", (isLyrics ? 275 + smoothSpk * 40 : Math.max(115, curW * 0.36)).toFixed(1));
-      glow2.setAttribute("ry", (isLyrics ? 175 + smoothSpk * 28 : Math.max(58, curH * 1.2)).toFixed(1));
+      // Orb 2 (Secondary Album Color — VOCALS / MIDS): lush breathing flow synced to the singer & melody
+      const mPulse = smMid * 0.55 * boost;
+      glow2.setAttribute("cx", (anchorX + spreadX * 0.32 + Math.sin(midPhase * 0.92 + 1.6) * spreadX * (0.55 + mPulse * 0.25)).toFixed(1));
+      glow2.setAttribute("cy", (baseY + Math.cos(midPhase * 1.05 + 0.7) * spreadY * (0.85 + mPulse * 0.35)).toFixed(1));
+      glow2.setAttribute("rx", ((isLyrics ? 245 : Math.max(110, curW * 0.34)) * (1 + mPulse * 0.34)).toFixed(1));
+      glow2.setAttribute("ry", ((isLyrics ? 158 : Math.max(54, curH * 1.15)) * (1 + mPulse * 0.38)).toFixed(1));
 
-      glow3.setAttribute("cx", (cx + Math.cos(gradPhase * 0.63 + 3.4) * spreadX * 0.75).toFixed(1));
-      glow3.setAttribute("cy", (baseY + Math.sin(gradPhase * 0.68 + 2.5) * spreadY).toFixed(1));
-      glow3.setAttribute("rx", (isLyrics ? 240 + smoothSpk * 35 : Math.max(95, curW * 0.28)).toFixed(1));
-      glow3.setAttribute("ry", (isLyrics ? 150 + smoothSpk * 25 : Math.max(48, curH * 1.05)).toFixed(1));
+      // Orb 3 (Accent Album Color — TREBLE / HI-HATS / SHIMMER): quick airy shimmer on cymbals & high notes
+      const tPulse = (smTreble * 0.45 + trebSpark * 0.7) * boost;
+      glow3.setAttribute("cx", (cx + Math.cos(trebPhase * 1.15 + 3.2) * spreadX * (0.68 + tPulse * 0.25)).toFixed(1));
+      glow3.setAttribute("cy", (baseY + Math.sin(trebPhase * 1.25 + 2.1) * spreadY * (0.75 + tPulse * 0.5)).toFixed(1));
+      glow3.setAttribute("rx", ((isLyrics ? 205 : Math.max(90, curW * 0.26)) * (1 + tPulse * 0.48)).toFixed(1));
+      glow3.setAttribute("ry", ((isLyrics ? 132 : Math.max(46, curH * 1.0)) * (1 + tPulse * 0.48)).toFixed(1));
+
+      // Subtle live brightness surge on kicks & treble shimmer
+      const baseOp = isLyrics ? 0.54 : (isDash ? 0.36 : 0.24);
+      const dynOp = Math.min(0.86, baseOp + kickHit * 0.22 + smMid * 0.12 + trebSpark * 0.14);
+      ambientGroup.setAttribute("opacity", dynOp.toFixed(3));
     }
 
-    // Live, beat-reactive 6-band visualizer (punches instantly on beats, glides smoothly down, settles on silence)
-    visPhase += 0.055 + smoothSpk * 0.11;
-    const shapes = [0.64, 0.90, 1.00, 0.94, 0.82, 0.60];
-    const bandFreq = [0.78, 0.95, 1.12, 1.04, 0.88, 0.72];
+    // Real 3-Band 6-Bar Spectrum Visualizer (Bars 0-1: Bass, Bars 2-3: Vocals/Mids, Bars 4-5: Treble/Hi-Hats!)
+    visPhase += 0.05 + smoothSpk * 0.10;
+    const bandDrives = [
+      Math.min(1, smBass * 0.95 + kickHit * 0.55),
+      Math.min(1, smBass * 0.72 + smMid * 0.45 + kickHit * 0.35),
+      Math.min(1, smMid * 1.08 + beatPunch * 0.35),
+      Math.min(1, smMid * 0.85 + smTreble * 0.40),
+      Math.min(1, smTreble * 1.05 + trebSpark * 0.45),
+      Math.min(1, smTreble * 0.82 + trebSpark * 0.55),
+    ];
     const offs = [0.0, 1.15, 2.35, 3.55, 4.75, 5.85];
-    const punchWeights = [0.7, 1.0, 1.15, 0.95, 0.75, 0.55];
     for (let i = 0; i < 6; i++) {
-      const wave = 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(visPhase * bandFreq[i] + offs[i]));
-      const driven = smoothSpk > 0.02
-        ? Math.min(1.0, smoothSpk * shapes[i] * wave + beatPunch * punchWeights[i])
-        : 0.0;
+      const wave = 0.76 + 0.24 * (0.5 + 0.5 * Math.sin(visPhase + offs[i]));
+      const driven = bandDrives[i] > 0.02 ? Math.min(1.0, bandDrives[i] * wave) : 0.0;
       const target = Math.max(0.14, driven);
-      visBars[i] += (target - visBars[i]) * (target > visBars[i] ? 0.44 : 0.14);
+      visBars[i] += (target - visBars[i]) * (target > visBars[i] ? 0.46 : 0.15);
     }
     if (state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock") {
       const pal = (be && be.media && be.media.palette && be.media.palette.length >= 3)

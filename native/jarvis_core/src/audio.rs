@@ -313,3 +313,208 @@ pub fn is_mic_capture_active() -> bool {
         active
     }
 }
+
+// ---------------------------------------------------------------------------
+// Real-Time WASAPI Loopback 3-Band Audio Spectrum (Bass / Mids / Treble)
+// ---------------------------------------------------------------------------
+
+const IID_IAUDIO_CLIENT: GUID = GUID {
+    data1: 0x1CB9AD4C,
+    data2: 0xDBFA,
+    data3: 0x4C32,
+    data4: [0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2],
+};
+
+const IID_IAUDIO_CAPTURE_CLIENT: GUID = GUID {
+    data1: 0xC8ADBD64,
+    data2: 0xE71E,
+    data3: 0x48A0,
+    data4: [0xA4, 0xDE, 0x18, 0x5C, 0x39, 0x5C, 0xD3, 0x17],
+};
+
+#[repr(C)]
+struct WaveFormatEx {
+    w_format_tag: u16,
+    n_channels: u16,
+    n_samples_per_sec: u32,
+    n_avg_bytes_per_sec: u32,
+    n_block_align: u16,
+    w_bits_per_sample: u16,
+    cb_size: u16,
+}
+
+/// Lock-free real-time 3-band WASAPI Loopback analyzer (Bass 20-190Hz, Mids 190-2400Hz, Treble 2.4kHz+).
+pub struct LoopbackSpectrum {
+    bass: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    mid: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    treble: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
+impl LoopbackSpectrum {
+    pub fn start() -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+        let bass = Arc::new(AtomicU32::new(0));
+        let mid = Arc::new(AtomicU32::new(0));
+        let treble = Arc::new(AtomicU32::new(0));
+
+        let b_bg = Arc::clone(&bass);
+        let m_bg = Arc::clone(&mid);
+        let t_bg = Arc::clone(&treble);
+
+        std::thread::spawn(move || unsafe {
+            let _ = CoInitializeEx(null_mut(), 0); // COINIT_MULTITHREADED
+            let client = activate_default_endpoint(0, 0, &IID_IAUDIO_CLIENT);
+            if client.is_null() {
+                return;
+            }
+            let cvt = vtable(client);
+            let get_mix: extern "system" fn(*mut c_void, *mut *mut WaveFormatEx) -> i32 =
+                std::mem::transmute(*cvt.add(8));
+            let init_fn: extern "system" fn(
+                *mut c_void,
+                u32,
+                u32,
+                i64,
+                i64,
+                *const WaveFormatEx,
+                *const GUID,
+            ) -> i32 = std::mem::transmute(*cvt.add(3));
+            let start_fn: extern "system" fn(*mut c_void) -> i32 = std::mem::transmute(*cvt.add(10));
+            let get_svc: extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32 =
+                std::mem::transmute(*cvt.add(14));
+
+            let mut wfx: *mut WaveFormatEx = null_mut();
+            if get_mix(client, &mut wfx) != 0 || wfx.is_null() {
+                com_release(client);
+                return;
+            }
+            let fmt_tag = (*wfx).w_format_tag;
+            let channels = ((*wfx).n_channels as usize).max(1);
+            let sr = ((*wfx).n_samples_per_sec as f32).max(8000.0);
+            let bits = (*wfx).w_bits_per_sample;
+            let is_f32 = bits == 32 && (fmt_tag == 3 || fmt_tag == 0xFFFE);
+
+            // AUDCLNT_SHAREMODE_SHARED = 0, AUDCLNT_STREAMFLAGS_LOOPBACK = 0x0002_0000
+            if !is_f32 || init_fn(client, 0, 0x0002_0000, 300_000, 0, wfx, null()) != 0 {
+                windows_sys::Win32::System::Com::CoTaskMemFree(wfx as *const c_void);
+                com_release(client);
+                return;
+            }
+            windows_sys::Win32::System::Com::CoTaskMemFree(wfx as *const c_void);
+
+            let mut cap: *mut c_void = null_mut();
+            if get_svc(client, &IID_IAUDIO_CAPTURE_CLIENT, &mut cap) != 0 || cap.is_null() {
+                com_release(client);
+                return;
+            }
+            if start_fn(client) != 0 {
+                com_release(cap);
+                com_release(client);
+                return;
+            }
+
+            let cap_vt = vtable(cap);
+            let get_buf: extern "system" fn(
+                *mut c_void,
+                *mut *mut u8,
+                *mut u32,
+                *mut u32,
+                *mut u64,
+                *mut u64,
+            ) -> i32 = std::mem::transmute(*cap_vt.add(3));
+            let rel_buf: extern "system" fn(*mut c_void, u32) -> i32 =
+                std::mem::transmute(*cap_vt.add(4));
+            let next_pkt: extern "system" fn(*mut c_void, *mut u32) -> i32 =
+                std::mem::transmute(*cap_vt.add(5));
+
+            // 1-pole IIR crossover coefficients (~190Hz bass, ~2400Hz mid/treble split)
+            let a_bass = 1.0 - (-2.0 * std::f32::consts::PI * 190.0 / sr).exp();
+            let a_mid = 1.0 - (-2.0 * std::f32::consts::PI * 2400.0 / sr).exp();
+            let mut lp_bass = 0.0f32;
+            let mut lp_mid = 0.0f32;
+            let mut sm_b = 0.0f32;
+            let mut sm_m = 0.0f32;
+            let mut sm_t = 0.0f32;
+
+            loop {
+                let mut pkt_frames: u32 = 0;
+                let mut had_audio = false;
+                while next_pkt(cap, &mut pkt_frames) == 0 && pkt_frames > 0 {
+                    let mut data_ptr: *mut u8 = null_mut();
+                    let mut num_frames: u32 = 0;
+                    let mut flags: u32 = 0;
+                    let mut dev_pos: u64 = 0;
+                    let mut qpc_pos: u64 = 0;
+                    if get_buf(
+                        cap,
+                        &mut data_ptr,
+                        &mut num_frames,
+                        &mut flags,
+                        &mut dev_pos,
+                        &mut qpc_pos,
+                    ) != 0
+                    {
+                        break;
+                    }
+                    if num_frames > 0 && !data_ptr.is_null() && (flags & 2) == 0 {
+                        let samples = std::slice::from_raw_parts(
+                            data_ptr as *const f32,
+                            (num_frames as usize) * channels,
+                        );
+                        let mut sum_b = 0.0f32;
+                        let mut sum_m = 0.0f32;
+                        let mut sum_t = 0.0f32;
+                        let inv_ch = 1.0 / (channels as f32);
+                        for frame in samples.chunks_exact(channels) {
+                            let mut x = 0.0f32;
+                            for &s in frame {
+                                x += s;
+                            }
+                            x *= inv_ch;
+                            lp_bass += a_bass * (x - lp_bass);
+                            lp_mid += a_mid * (x - lp_mid);
+                            let b = lp_bass;
+                            let m = lp_mid - lp_bass;
+                            let t = x - lp_mid;
+                            sum_b += b * b;
+                            sum_m += m * m;
+                            sum_t += t * t;
+                        }
+                        let inv_n = 1.0 / (num_frames as f32);
+                        // Scale RMS energies into vivid 0..1 perceptual loudness per band
+                        let rb = ((sum_b * inv_n).sqrt() * 4.2).clamp(0.0, 1.0);
+                        let rm = ((sum_m * inv_n).sqrt() * 5.2).clamp(0.0, 1.0);
+                        let rt = ((sum_t * inv_n).sqrt() * 9.5).clamp(0.0, 1.0);
+                        sm_b += (rb - sm_b) * if rb > sm_b { 0.55 } else { 0.18 };
+                        sm_m += (rm - sm_m) * if rm > sm_m { 0.50 } else { 0.18 };
+                        sm_t += (rt - sm_t) * if rt > sm_t { 0.60 } else { 0.22 };
+                        had_audio = true;
+                    }
+                    let _ = rel_buf(cap, num_frames);
+                }
+
+                if !had_audio {
+                    sm_b *= 0.84;
+                    sm_m *= 0.84;
+                    sm_t *= 0.80;
+                }
+                b_bg.store(sm_b.to_bits(), Ordering::Relaxed);
+                m_bg.store(sm_m.to_bits(), Ordering::Relaxed);
+                t_bg.store(sm_t.to_bits(), Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(12));
+            }
+        });
+
+        Self { bass, mid, treble }
+    }
+
+    pub fn bands(&self) -> (f32, f32, f32) {
+        use std::sync::atomic::Ordering;
+        (
+            f32::from_bits(self.bass.load(Ordering::Relaxed)),
+            f32::from_bits(self.mid.load(Ordering::Relaxed)),
+            f32::from_bits(self.treble.load(Ordering::Relaxed)),
+        )
+    }
+}

@@ -21,7 +21,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
-use jarvis_core::audio::{is_mic_capture_active, CoreAudioEngine};
+use jarvis_core::audio::{is_mic_capture_active, CoreAudioEngine, LoopbackSpectrum};
 use jarvis_core::sysinfo::{
     detect_call_app, play_wav_async, send_media_action, SystemMetrics, SystemMonitor,
 };
@@ -326,6 +326,7 @@ fn main() {
 
     thread::spawn(move || {
         let audio = CoreAudioEngine::new();
+        let spectrum = LoopbackSpectrum::start();
         let mut sysmon = SystemMonitor::new();
         let mut metrics: SystemMetrics = sysmon.sample();
         let mut last_fs_check = Instant::now();
@@ -405,9 +406,10 @@ fn main() {
             prev_hk_voice = hk_voice;
             prev_esc = esc;
 
-            // Real-time 60fps WASAPI peaks & volume
+            // Real-time 60fps WASAPI peaks, 3-band loopback spectrum (Bass / Mid / Treble), & volume
             let spk_peak = audio.render_peak();
             let mic_peak = audio.capture_peak();
+            let (bass, mid, treble) = spectrum.bands();
             let (vol, muted) = audio.master_volume();
 
             // Instant Lock Keys edge detection
@@ -512,6 +514,9 @@ fn main() {
             let payload = serde_json::json!({
                 "spk": (spk_peak * 1000.0).round() / 1000.0,
                 "mic": (mic_peak * 1000.0).round() / 1000.0,
+                "bass": (bass * 1000.0).round() / 1000.0,
+                "mid": (mid * 1000.0).round() / 1000.0,
+                "treble": (treble * 1000.0).round() / 1000.0,
                 "vol": (vol * 1000.0).round() / 1000.0,
                 "muted": muted,
                 "mx": mx.round(),
