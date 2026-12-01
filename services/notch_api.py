@@ -1,9 +1,19 @@
 """Local HTTP bridge (`127.0.0.1:18765`) & lifecycle manager for the standalone native Rust
-Dynamic Island Notch (`native/target/release/jarvis-notch.exe`).
+Tauri/wry GPU Dynamic Island Notch (`native/target/release/jarvis-notch.exe`).
 
-Zero PySide6 / Qt6 overhead — Python handles only AI chat (`brain.agent.respond`), GSMTC media
-metadata, live synced lyrics, weather, and reminders, while Rust renders the 60fps notch UI
-and native Win32/CoreAudio hardware trackers in ~3-8 MB RAM.
+Exposes every single backend capability of JARVIS with 100% feature parity:
+- Windows GSMTC Now Playing (Track, Artist, SourceApp, Lossless Squircle Cover Art, 3-color Vibrant Palette, Seek, Focus Player)
+- Synced Karaoke Lyrics (lrclib.net + sync offset)
+- Windows Clock App + Built-in Notch Quick Timer / Pomodoro + Timer Finished takeover
+- Privacy Indicators (CoreAudio Mic + FrameServer Camera)
+- Downloads Watcher (live progress + emerald completion flash)
+- Display Brightness HUD & Audio Output Device Switcher (1-click Headphones/Speakers/Bluetooth)
+- Weather Tracker (Open-Meteo) + Calendar / Reminders upcoming event
+- Clipboard History (last 8 snippets) + Persistent Scratchpad Notes + File Shelf Ask-JARVIS / Open
+- Full Multi-Turn AI Quick Chat + Model Switcher + Screen-See / Snip & Ask
+- Voice Cloud Orb recording & transcription (services/voice.py)
+- Live AI Suggestions + Composio Universal Connections Hub
+- Live Notification Toasts + Rust binary auto-respawn & hot-reload watchdog
 """
 
 from __future__ import annotations
@@ -15,11 +25,13 @@ import os
 import subprocess
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import config
+from database import repository as db
 from tools.base import ToolContext
 
 log = logging.getLogger("jarvis.notch_api")
@@ -55,31 +67,127 @@ class _RustNotchRuntime:
         self._stop_event = threading.Event()
         self._exe_mtime: float = 0.0
 
+        from services.clock_tracker import WindowsClockTracker
         from services.media_timeline import MediaTimelineTracker
-        from services.notch_extras import SyncedLyricsTracker, WeatherTracker
+        from services.notch_extras import (
+            BrightnessTracker,
+            DownloadsWatcher,
+            PrivacyIndicatorTracker,
+            SyncedLyricsTracker,
+            WeatherTracker,
+            warm_audio_output_devices_async,
+        )
 
         self._timeline = MediaTimelineTracker()
+        self._clock = WindowsClockTracker()
+        self._privacy = PrivacyIndicatorTracker()
+        self._downloads = DownloadsWatcher()
+        self._brightness = BrightnessTracker()
         self._weather = WeatherTracker(getattr(config, "LOCATION", "Dhaka"))
         self._lyrics = SyncedLyricsTracker()
+        self._lyrics_offset_sec: float = 0.0
+        try:
+            warm_audio_output_devices_async()
+        except Exception:
+            pass
+
+        # Toasts
         self._toast_title = ""
         self._toast_body = ""
+        self._toast_source = "JARVIS"
         self._toast_seq = 0
-        self._media_cache: dict[str, Any] = {"playing": False, "track": "", "source": ""}
+
+        # Media & Cover Art
+        self._media_cache: dict[str, Any] = {"playing": False, "track": "", "source": "", "source_app": ""}
         self._media_ts = 0.0
+        self._last_playing_ts = 0.0
         self._cover_track = ""
         self._cover_png: bytes = b""
         self._cover_seq = 0
         self._cover_palette: list[list[int]] = [[56, 189, 248], [168, 85, 247], [52, 211, 153]]
         self._cover_inflight: set[str] = set()
         self._cover_cache: dict[str, tuple[bytes, list[list[int]]]] = {}
-        self._gsmtc_meta: dict[str, str] = {"track": "", "source": ""}
+        self._gsmtc_meta: dict[str, str] = {"track": "", "source": "", "source_app": ""}
         self._gsmtc_meta_ts = 0.0
         self._gsmtc_meta_inflight = False
 
+        # Clipboard history (last 8 unique snippets)
+        self._clipboard_items: list[str] = []
+        self._clipboard_last = ""
+        self._clipboard_ts = 0.0
+
+        # Suggestions & Event Cache
+        self._done_suggestions: set[str] = set()
+        self._event_label: str = ""
+        self._event_ts: float = 0.0
+
+        # Voice Orb Recording State
+        self._voice_recording = False
+        self._voice_status = "Ready"
+        self._voice_last_text = ""
+        self._voice_frames: list[bytes] = []
+        self._voice_stream: Any = None
+
+    # ------------------------------------------------------------------
+    # Model Switcher
+    # ------------------------------------------------------------------
+    def _current_model_label(self) -> str:
+        cur = (config.LLM_MODEL or "").strip()
+        for mid, lbl in _MODEL_CYCLE:
+            if mid.lower() == cur.lower():
+                return lbl
+        return cur or "JARVIS Qwen 7B (Custom)"
+
+    def _set_model(self, model_id: str) -> str:
+        from brain.gemini import set_active_model
+
+        set_active_model(model_id)
+        return self._current_model_label()
+
+    def _cycle_model(self) -> str:
+        from brain.gemini import set_active_model
+
+        cur = (config.LLM_MODEL or "").strip().lower()
+        idx = 0
+        for i, (mid, _lbl) in enumerate(_MODEL_CYCLE):
+            if mid.lower() == cur:
+                idx = (i + 1) % len(_MODEL_CYCLE)
+                break
+        new_id, new_lbl = _MODEL_CYCLE[idx]
+        set_active_model(new_id)
+        return new_lbl
+
+    # ------------------------------------------------------------------
+    # GSMTC Now Playing, Lossless Squircle Cover & Vibrant Palette
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _classify_app(app_str: str) -> tuple[str, str]:
+        al = (app_str or "").lower()
+        if "spotify" in al:
+            return "Spotify", "spotify"
+        if "apple" in al or "itunes" in al:
+            return "Apple Music", "apple_music"
+        if "youtube music" in al:
+            return "YouTube Music", "youtube_music"
+        if "soundcloud" in al:
+            return "SoundCloud", "soundcloud"
+        if "youtube" in al:
+            return "YouTube", "youtube"
+        if "chrome" in al:
+            return "Chrome", "youtube"
+        if "edge" in al:
+            return "Edge", "youtube"
+        if "brave" in al:
+            return "Brave", "youtube"
+        if "firefox" in al:
+            return "Firefox", "youtube"
+        name = app_str.split("!")[0].split(".")[-1] if app_str else "Media"
+        return (name or "Media"), "spotify"
+
     def _poll_gsmtc_meta_async(self) -> None:
-        """Read Title, Artist, SourceApp, and Thumbnail straight from Windows GSMTC (works for ALL players & background tabs)."""
+        """Read Title, Artist, SourceApp, and Thumbnail straight from Windows GSMTC (all players & background tabs)."""
         now = time.time()
-        if self._gsmtc_meta_inflight or (now - self._gsmtc_meta_ts) < 2.5:
+        if self._gsmtc_meta_inflight or (now - self._gsmtc_meta_ts) < 2.2:
             return
         self._gsmtc_meta_inflight = True
         self._gsmtc_meta_ts = now
@@ -132,24 +240,14 @@ class _RustNotchRuntime:
                     title = str(data.get("title") or "").strip()
                     artist = str(data.get("artist") or "").strip()
                     app = str(data.get("app") or "").strip()
-                    track = f"{artist} - {title}" if (artist and title and artist.lower() not in title.lower()) else (title or artist)
-                    app_l = app.lower()
-                    if "spotify" in app_l:
-                        src = "Spotify"
-                    elif "apple" in app_l or "itunes" in app_l:
-                        src = "Apple Music"
-                    elif "chrome" in app_l:
-                        src = "Chrome"
-                    elif "edge" in app_l:
-                        src = "Edge"
-                    elif "brave" in app_l:
-                        src = "Brave"
-                    elif "firefox" in app_l:
-                        src = "Firefox"
-                    else:
-                        src = app.split("!")[0].split(".")[-1] if app else "Media"
+                    track = (
+                        f"{artist} - {title}"
+                        if (artist and title and artist.lower() not in title.lower())
+                        else (title or artist)
+                    )
+                    src, src_app = self._classify_app(app)
                     if track:
-                        self._gsmtc_meta = {"track": track, "source": src}
+                        self._gsmtc_meta = {"track": track, "source": src, "source_app": src_app}
                     thumb_b64 = str(data.get("thumb") or "").strip()
                     if len(thumb_b64) > 200 and (track != self._cover_track or not self._cover_png):
                         raw = _b64.b64decode(thumb_b64)
@@ -168,67 +266,17 @@ class _RustNotchRuntime:
         threading.Thread(target=_worker, name="jarvis-gsmtc-meta", daemon=True).start()
 
     @staticmethod
-    def _fetch_gsmtc_thumbnail_bytes() -> bytes:
-        """Read exact lossless album cover directly from Windows GSMTC (Spotify/Apple Music/Chrome)."""
-        if os.name != "nt":
-            return b""
-        try:
-            import base64 as _b64
-
-            ps_script = (
-                "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
-                "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { "
-                "$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and "
-                "$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; "
-                "function Await($t, $r) { $m = $asTaskGeneric.MakeGenericMethod($r); $nt = $m.Invoke($null, @($t)); "
-                "$nt.Wait(-1) | Out-Null; $nt.Result }; "
-                "[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime] | Out-Null; "
-                "[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime] | Out-Null; "
-                "[Windows.Storage.Streams.IRandomAccessStreamWithContentType,Windows.Storage.Streams,ContentType=WindowsRuntime] | Out-Null; "
-                "$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) "
-                "([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]); "
-                "$s = $mgr.GetCurrentSession(); "
-                "if (-not $s) { $all = $mgr.GetSessions(); if ($all -and $all.Count -gt 0) { $s = $all[0] } }; "
-                "if ($s) { "
-                "$mp = Await ($s.TryGetMediaPropertiesAsync()) "
-                "([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); "
-                "if ($mp -and $mp.Thumbnail) { "
-                "$st = Await ($mp.Thumbnail.OpenReadAsync()) "
-                "([Windows.Storage.Streams.IRandomAccessStreamWithContentType]); "
-                "$asStream = ([System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsStreamForRead' -and $_.GetParameters().Count -eq 1 })[0]; "
-                "$net = $asStream.Invoke($null, @($st)); "
-                "$ms = New-Object System.IO.MemoryStream; $net.CopyTo($ms); "
-                "Write-Output ([Convert]::ToBase64String($ms.ToArray())) "
-                "} }"
-            )
-            enc = _b64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
-            res = subprocess.run(
-                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", enc],
-                capture_output=True,
-                text=True,
-                timeout=4,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            b64_out = (res.stdout or "").strip()
-            if len(b64_out) > 200:
-                return _b64.b64decode(b64_out)
-        except Exception:
-            pass
-        return b""
-
-    @staticmethod
     def _build_squircle_png_and_palette(raw_bytes: bytes) -> tuple[bytes, list[list[int]]]:
-        """Crop to centered square, Lanczos-resize to 168x168, apply continuous superellipse squircle mask, and extract 3 vibrant colors."""
+        """Crop to centered square, Lanczos-resize to 168x168, apply superellipse squircle mask, extract 3 vibrant colors."""
         import io
         from PIL import Image, ImageEnhance, ImageFilter
 
         palette: list[list[int]] = [[56, 189, 248], [168, 85, 247], [52, 211, 153]]
         img = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
-        # Extract vibrant 3-color palette
         try:
             rgb = img.convert("RGB").resize((24, 24)).filter(ImageFilter.GaussianBlur(radius=3))
             rgb = ImageEnhance.Color(rgb).enhance(1.65)
-            rgb = ImageEnhance.Brightness(rgb).enhance(1.18)
+            rgb = ImageEnhance.Brightness(rgb).enhance(1.20)
             pts = [(6, 8), (12, 12), (18, 16)]
             ext: list[list[int]] = []
             for sx, sy in pts:
@@ -243,14 +291,12 @@ class _RustNotchRuntime:
         except Exception:
             pass
 
-        # Center-crop square and supersample-resize
         w, h = img.size
         side = min(w, h)
         left = (w - side) // 2
         top = (h - side) // 2
         sq = img.crop((left, top, left + side, top + side)).resize((168, 168), Image.Resampling.LANCZOS)
 
-        # Continuous-curvature iOS superellipse squircle mask (|x|^4.6 + |y|^4.6 <= 1) with 2x AA
         sz = 168
         half = (sz - 1) * 0.5
         mask = Image.new("L", (sz, sz), 0)
@@ -264,8 +310,7 @@ class _RustNotchRuntime:
                 if d <= 0.94:
                     mpix[x, y] = 255
                 elif d < 1.03:
-                    a = int(max(0.0, min(1.0, (1.03 - d) / 0.09)) * 255.0)
-                    mpix[x, y] = a
+                    mpix[x, y] = int(max(0.0, min(1.0, (1.03 - d) / 0.09)) * 255.0)
         sq.putalpha(mask)
         buf = io.BytesIO()
         sq.save(buf, format="PNG", optimize=True)
@@ -293,31 +338,29 @@ class _RustNotchRuntime:
 
             raw = b""
             try:
-                raw = self._fetch_gsmtc_thumbnail_bytes()
-                if not raw:
-                    q = _re.sub(r"\([^)]*\)|\[[^\]]*\]", "", clean).replace(" - ", " ").strip()
-                    with httpx.Client(timeout=4.0) as client:
-                        r_dz = client.get(f"https://api.deezer.com/search?q={quote(q)}&limit=1")
-                        if r_dz.status_code == 200:
-                            dz = (r_dz.json() or {}).get("data") or []
-                            if dz:
-                                alb = dz[0].get("album") or {}
-                                url = str(alb.get("cover_big") or alb.get("cover_medium") or alb.get("cover") or "")
+                q = _re.sub(r"\([^)]*\)|\[[^\]]*\]", "", clean).replace(" - ", " ").strip()
+                with httpx.Client(timeout=4.0) as client:
+                    r_dz = client.get(f"https://api.deezer.com/search?q={quote(q)}&limit=1")
+                    if r_dz.status_code == 200:
+                        dz = (r_dz.json() or {}).get("data") or []
+                        if dz:
+                            alb = dz[0].get("album") or {}
+                            url = str(alb.get("cover_big") or alb.get("cover_medium") or alb.get("cover") or "")
+                            if url:
+                                ar = client.get(url)
+                                if ar.status_code == 200:
+                                    raw = ar.content
+                    if not raw:
+                        r_it = client.get(f"https://itunes.apple.com/search?term={quote(q)}&media=music&limit=1")
+                        if r_it.status_code == 200:
+                            res = (r_it.json() or {}).get("results") or []
+                            if res:
+                                url = str(res[0].get("artworkUrl100") or "").replace("100x100bb", "600x600bb")
                                 if url:
                                     ar = client.get(url)
                                     if ar.status_code == 200:
                                         raw = ar.content
-                        if not raw:
-                            r_it = client.get(f"https://itunes.apple.com/search?term={quote(q)}&media=music&limit=1")
-                            if r_it.status_code == 200:
-                                res = (r_it.json() or {}).get("results") or []
-                                if res:
-                                    url = str(res[0].get("artworkUrl100") or "").replace("100x100bb", "600x600bb")
-                                    if url:
-                                        ar = client.get(url)
-                                        if ar.status_code == 200:
-                                            raw = ar.content
-                if raw:
+                if raw and clean != self._cover_track:
                     png_b, pal = self._build_squircle_png_and_palette(raw)
                     if len(self._cover_cache) >= 24:
                         self._cover_cache.pop(next(iter(self._cover_cache)))
@@ -333,28 +376,8 @@ class _RustNotchRuntime:
 
         threading.Thread(target=_worker, name="jarvis-cover-art", daemon=True).start()
 
-    def _current_model_label(self) -> str:
-        cur = (config.LLM_MODEL or "").strip()
-        for mid, lbl in _MODEL_CYCLE:
-            if mid.lower() == cur.lower():
-                return lbl
-        return cur or "JARVIS Qwen 7B (Custom)"
-
-    def _cycle_model(self) -> str:
-        from brain.gemini import set_active_model
-
-        cur = (config.LLM_MODEL or "").strip().lower()
-        idx = 0
-        for i, (mid, _lbl) in enumerate(_MODEL_CYCLE):
-            if mid.lower() == cur:
-                idx = (i + 1) % len(_MODEL_CYCLE)
-                break
-        new_id, new_lbl = _MODEL_CYCLE[idx]
-        set_active_model(new_id)
-        return new_lbl
-
     def _query_now_playing_fast(self) -> dict[str, Any]:
-        """Fast Win32 EnumWindows check for Spotify / Apple Music / Browser media (zero PowerShell spawn)."""
+        """Fast Win32 EnumWindows check for Spotify / Apple Music / Browser media."""
         now = time.time()
         if now - self._media_ts < 1.2:
             return self._media_cache
@@ -380,7 +403,7 @@ class _RustNotchRuntime:
 
             spotify_titles: list[str] = []
             apple_titles: list[str] = []
-            browser_items: list[tuple[str, str]] = []
+            browser_items: list[tuple[str, str, str]] = []
             cls_buf = ctypes.create_unicode_buffer(128)
 
             def _cb(hwnd: int, _lp: int) -> bool:
@@ -431,13 +454,13 @@ class _RustNotchRuntime:
                         or "apple music" in t_low
                     ):
                         if "apple music" in t_low:
-                            lbl = "Apple Music"
+                            lbl, aid = "Apple Music", "apple_music"
                         elif "youtube music" in t_low:
-                            lbl = "YouTube Music"
+                            lbl, aid = "YouTube Music", "youtube_music"
                         elif "soundcloud" in t_low:
-                            lbl = "SoundCloud"
+                            lbl, aid = "SoundCloud", "soundcloud"
                         else:
-                            lbl = "YouTube"
+                            lbl, aid = "YouTube", "youtube"
                         cleaned = (
                             title.replace(" - YouTube Music", "")
                             .replace(" - YouTube", "")
@@ -447,27 +470,291 @@ class _RustNotchRuntime:
                             .replace(" - Microsoft Edge", "")
                             .strip()
                         )
-                        browser_items.append((cleaned, lbl))
+                        browser_items.append((cleaned, lbl, aid))
                 return True
 
             user32.EnumWindows(WNDENUMPROC(_cb), 0)
 
             for st in spotify_titles:
                 if st != "PAUSED":
-                    self._media_cache = {"playing": True, "track": st, "source": "Spotify"}
+                    self._media_cache = {"playing": True, "track": st, "source": "Spotify", "source_app": "spotify"}
                     return self._media_cache
             if apple_titles:
-                self._media_cache = {"playing": True, "track": apple_titles[0], "source": "Apple Music"}
+                self._media_cache = {
+                    "playing": True,
+                    "track": apple_titles[0],
+                    "source": "Apple Music",
+                    "source_app": "apple_music",
+                }
                 return self._media_cache
             if browser_items:
-                bt, bl = browser_items[0]
-                self._media_cache = {"playing": True, "track": bt, "source": bl}
+                bt, bl, ba = browser_items[0]
+                self._media_cache = {"playing": True, "track": bt, "source": bl, "source_app": ba}
                 return self._media_cache
-            self._media_cache = {"playing": False, "track": "", "source": ""}
+            self._media_cache = {"playing": False, "track": "", "source": "", "source_app": ""}
         except Exception:
             pass
         return self._media_cache
 
+    def _focus_active_media_player(self) -> bool:
+        """Bring Spotify / Apple Music / browser media player to the foreground (even from system tray)."""
+        if os.name != "nt":
+            return False
+        src_app = str(self._media_cache.get("source_app") or self._gsmtc_meta.get("source_app") or "spotify").lower()
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            u32 = ctypes.WinDLL("user32", use_last_error=True)
+            WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            u32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+            u32.EnumWindows.restype = wintypes.BOOL
+            u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+            u32.GetWindowTextLengthW.restype = ctypes.c_int
+            u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            u32.GetWindowTextW.restype = ctypes.c_int
+            u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+            u32.GetClassNameW.restype = ctypes.c_int
+            u32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+            u32.SetForegroundWindow.argtypes = [wintypes.HWND]
+
+            found = [0]
+            cls_buf = ctypes.create_unicode_buffer(128)
+
+            def _cb(hwnd: int, _lp: int) -> bool:
+                ln = u32.GetWindowTextLengthW(hwnd)
+                if ln <= 0:
+                    return True
+                u32.GetClassNameW(hwnd, cls_buf, 128)
+                cname = cls_buf.value
+                b = ctypes.create_unicode_buffer(ln + 1)
+                u32.GetWindowTextW(hwnd, b, ln + 1)
+                tl = b.value.lower()
+                if src_app == "spotify" and cname.startswith("Chrome_WidgetWin") and (
+                    "spotify" in tl or (" - " in b.value and not any(x in tl for x in ("chrome", "edge", "code", "discord")))
+                ):
+                    found[0] = hwnd
+                    return False
+                if src_app == "apple_music" and ("apple music" in tl or "itunes" in tl):
+                    found[0] = hwnd
+                    return False
+                if src_app in ("youtube_music", "youtube", "soundcloud") and any(
+                    k in tl for k in ("youtube", "soundcloud")
+                ):
+                    found[0] = hwnd
+                    return False
+                return True
+
+            u32.EnumWindows(WNDENUMPROC(_cb), 0)
+            if found[0]:
+                u32.ShowWindow(found[0], 9)  # SW_RESTORE
+                u32.SetForegroundWindow(found[0])
+                return True
+        except Exception:
+            pass
+        return False
+
+    # ------------------------------------------------------------------
+    # Clipboard History, Calendar Event, Suggestions, Composio Hub
+    # ------------------------------------------------------------------
+    def _poll_clipboard_fast(self) -> None:
+        now = time.time()
+        if os.name != "nt" or (now - self._clipboard_ts) < 1.8:
+            return
+        self._clipboard_ts = now
+        try:
+            import ctypes
+
+            u32 = ctypes.WinDLL("user32", use_last_error=True)
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            u32.OpenClipboard.argtypes = [ctypes.c_void_p]
+            u32.OpenClipboard.restype = ctypes.c_bool
+            u32.GetClipboardData.argtypes = [ctypes.c_uint]
+            u32.GetClipboardData.restype = ctypes.c_void_p
+            u32.CloseClipboard.restype = ctypes.c_bool
+            k32.GlobalLock.argtypes = [ctypes.c_void_p]
+            k32.GlobalLock.restype = ctypes.c_void_p
+            k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+
+            if not u32.OpenClipboard(None):
+                return
+            try:
+                h = u32.GetClipboardData(13)  # CF_UNICODETEXT
+                if h:
+                    ptr = k32.GlobalLock(h)
+                    if ptr:
+                        try:
+                            text = ctypes.wstring_at(ptr).strip()
+                            if text and len(text) <= 4000 and text != self._clipboard_last:
+                                self._clipboard_last = text
+                                self._clipboard_items = [x for x in self._clipboard_items if x != text]
+                                self._clipboard_items.insert(0, text)
+                                self._clipboard_items = self._clipboard_items[:8]
+                        finally:
+                            k32.GlobalUnlock(h)
+            finally:
+                u32.CloseClipboard()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _set_clipboard_text(text: str) -> bool:
+        if os.name != "nt":
+            return False
+        try:
+            import ctypes
+
+            u32 = ctypes.WinDLL("user32", use_last_error=True)
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            u32.OpenClipboard.argtypes = [ctypes.c_void_p]
+            u32.OpenClipboard.restype = ctypes.c_bool
+            u32.EmptyClipboard.restype = ctypes.c_bool
+            u32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+            u32.SetClipboardData.restype = ctypes.c_void_p
+            u32.CloseClipboard.restype = ctypes.c_bool
+            k32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+            k32.GlobalAlloc.restype = ctypes.c_void_p
+            k32.GlobalLock.argtypes = [ctypes.c_void_p]
+            k32.GlobalLock.restype = ctypes.c_void_p
+            k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+
+            data = (text + "\0").encode("utf-16le")
+            hmem = k32.GlobalAlloc(0x0042, len(data))
+            if not hmem:
+                return False
+            ptr = k32.GlobalLock(hmem)
+            if not ptr:
+                return False
+            ctypes.memmove(ptr, data, len(data))
+            k32.GlobalUnlock(hmem)
+            if not u32.OpenClipboard(None):
+                return False
+            try:
+                u32.EmptyClipboard()
+                u32.SetClipboardData(13, hmem)
+                return True
+            finally:
+                u32.CloseClipboard()
+        except Exception:
+            return False
+
+    def _refresh_event_label(self) -> str:
+        now = time.time()
+        if now - self._event_ts < 30.0:
+            return self._event_label
+        self._event_ts = now
+        try:
+            tasks = db.list_tasks(done=False, user_id=self.owner_id)
+            if tasks:
+                self._event_label = f"Task: {str(tasks[0].get('title') or '')[:42]}"
+                return self._event_label
+        except Exception:
+            pass
+        try:
+            rems = db.list_reminders(user_id=self.owner_id)
+            if rems:
+                self._event_label = f"Reminder: {str(rems[0].get('text') or '')[:38]}"
+                return self._event_label
+        except Exception:
+            pass
+        self._event_label = "No urgent events today"
+        return self._event_label
+
+    def fetch_live_suggestions(self) -> list[dict[str, str]]:
+        now_time = datetime.now(config.get_zoneinfo()).strftime("today %H:%M")
+        cards: list[dict[str, str]] = [
+            {
+                "id": "screen_analyze",
+                "title": "Analyze what's on your screen",
+                "meta": f"Your screen · {now_time}",
+                "body": "Inspect your active window, debug errors, or summarize content.",
+                "btn": "Tell me more",
+                "prompt": "Look at my screen right now, tell me what I'm working on, and offer helpful suggestions.",
+                "auto_see": "true",
+            },
+            {
+                "id": "daily_brief",
+                "title": "Quick Daily Briefing",
+                "meta": f"Schedule & tasks · {now_time}",
+                "body": "Summarize your pending tasks, reminders, and today's weather.",
+                "btn": "Brief me",
+                "prompt": "Give me a concise briefing of my tasks, reminders, and weather today, Sir.",
+                "auto_see": "false",
+            },
+            {
+                "id": "pc_health",
+                "title": "PC Health & Performance Audit",
+                "meta": "System diagnostics",
+                "body": "Check top memory/CPU consumers and system health.",
+                "btn": "Inspect PC",
+                "prompt": "Run a quick PC health check and tell me if anything is using too much CPU or RAM.",
+                "auto_see": "false",
+            },
+            {
+                "id": "tech_digest",
+                "title": "Latest AI & Tech Highlights",
+                "meta": "Live web news",
+                "body": "Pull today's top developer and AI news in 3 quick bullets.",
+                "btn": "Fetch news",
+                "prompt": "Give me today's top 3 AI and tech headlines concisely.",
+                "auto_see": "false",
+            },
+        ]
+        return [c for c in cards if c["id"] not in self._done_suggestions]
+
+    def fetch_composio_hub_cards(self) -> list[dict[str, Any]]:
+        try:
+            from tools import integrations as integ
+
+            if integ.composio_enabled() and (time.time() - integ._CACHE_TS > 45.0):
+                threading.Thread(target=integ.get_connected_toolkits_sync, args=(True,), daemon=True).start()
+            active = dict(integ._CONNECTED_ACCOUNTS_CACHE)
+            if config.COMPOSIO_GMAIL_ACCOUNT:
+                active.setdefault("gmail", config.COMPOSIO_GMAIL_ACCOUNT)
+            if config.COMPOSIO_GOOGLEDRIVE_ACCOUNT:
+                active.setdefault("googledrive", config.COMPOSIO_GOOGLEDRIVE_ACCOUNT)
+            if config.COMPOSIO_GOOGLECALENDAR_ACCOUNT:
+                active.setdefault("googlecalendar", config.COMPOSIO_GOOGLECALENDAR_ACCOUNT)
+            cards: list[dict[str, Any]] = []
+            for app in integ.POPULAR_COMPOSIO_APPS:
+                tk = app["toolkit"]
+                cards.append(
+                    {
+                        "toolkit": tk,
+                        "name": app["name"],
+                        "desc": app.get("desc", ""),
+                        "connected": bool(active.get(tk)),
+                    }
+                )
+            cards.sort(key=lambda c: (c["connected"], c["name"]))
+            return cards[:10]
+        except Exception:
+            return []
+
+    # ------------------------------------------------------------------
+    # Notes Scratchpad
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _notes_path() -> Path:
+        p = Path(__file__).resolve().parent.parent / ".cache" / "notch_scratchpad.txt"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def read_notes(self) -> str:
+        try:
+            return self._notes_path().read_text(encoding="utf-8")
+        except Exception:
+            return ""
+
+    def save_notes(self, text: str) -> None:
+        try:
+            self._notes_path().write_text(text, encoding="utf-8")
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------------
+    # Full State Snapshot (`GET /state`)
+    # ------------------------------------------------------------------
     def build_state_payload(self) -> dict[str, Any]:
         self._timeline.trigger_poll_async(force=False)
         pos_s, dur_s, tl_playing = self._timeline.current_position()
@@ -475,61 +762,144 @@ class _RustNotchRuntime:
         playing = bool(media.get("playing")) or bool(tl_playing)
         track = str(media.get("track") or "")
         source = str(media.get("source") or "")
+        source_app = str(media.get("source_app") or "")
+
         if playing:
+            self._last_playing_ts = time.time()
             if not track or not self._cover_png:
                 self._poll_gsmtc_meta_async()
             if not track and self._gsmtc_meta.get("track"):
                 track = self._gsmtc_meta["track"]
                 source = source or self._gsmtc_meta.get("source", "")
+                source_app = source_app or self._gsmtc_meta.get("source_app", "")
+        paused_grace = (not playing) and (time.time() - self._last_playing_ts < 20.0) and bool(
+            track or self._gsmtc_meta.get("track")
+        )
+        if paused_grace and not track:
+            track = self._gsmtc_meta.get("track", "")
+            source = self._gsmtc_meta.get("source", "")
+            source_app = self._gsmtc_meta.get("source_app", "")
 
-        # Synced lyrics for active track
-        lyr_hdr, lyr_cur, lyr_nxt = "", "", ""
-        if playing and track:
+        if " - " in track:
+            artist, song = (x.strip() for x in track.split(" - ", 1))
+        else:
+            artist, song = source, track
+
+        # Synced Karaoke Lyrics
+        lyr_hdr, lyr_cur, lyr_nxt, lyr_prog, lyr_status = "", "", "", 0.0, "idle"
+        if (playing or paused_grace) and track:
             self._ensure_cover_async(track)
-            if " - " in track:
-                art, song = (x.strip() for x in track.split(" - ", 1))
-            else:
-                art, song = "", track
-            _st, cur_ln, nxt_ln, _prog = self._lyrics.get_lines_at(art, song, pos_s, duration_sec=dur_s)
-            lyr_hdr = f"{song} · {art}" if art else song
+            lyr_status, cur_ln, nxt_ln, prog_ln = self._lyrics.get_lines_at(
+                artist, song, pos_s, duration_sec=dur_s, offset_sec=self._lyrics_offset_sec
+            )
+            lyr_hdr = f"{song} · {artist}" if artist else song
             lyr_cur = cur_ln or ""
             lyr_nxt = nxt_ln or ""
+            lyr_prog = round(float(prog_ln or 0.0), 3)
 
+        # Windows Clock App + Built-in Quick Timer
+        self._clock.trigger_poll_async(force=False)
+        clk_active, clk_mode, clk_fmt, clk_sec, clk_frac = self._clock.current_state()
+        clk_finished = self._clock.pop_finished_timer_label()
+
+        # Privacy (Mic / Camera), Downloads, Brightness, Weather, Clipboard, Audio Devices
+        priv = self._privacy.get_status()
+        dl = self._downloads.get_status()
+        bright = self._brightness.pop_changed_brightness()
         w = self._weather.get_weather()
         self._weather.trigger_refresh_async()
+        self._poll_clipboard_fast()
+
+        from services.notch_extras import get_cached_audio_output_devices
+
+        audio_devs = get_cached_audio_output_devices() or []
+
         return {
             "media": {
                 "playing": playing,
+                "paused_grace": paused_grace,
                 "track": track,
+                "song": song,
+                "artist": artist,
                 "source": source,
+                "source_app": source_app,
                 "pos_sec": round(float(pos_s), 2),
                 "dur_sec": round(float(dur_s), 2),
                 "palette": self._cover_palette,
                 "cover_seq": self._cover_seq,
             },
+            "clock": {
+                "active": bool(clk_active),
+                "mode": str(clk_mode or "timer"),
+                "formatted": str(clk_fmt or ""),
+                "seconds": round(float(clk_sec), 1),
+                "frac": round(float(clk_frac), 4),
+                "label": str(self._clock.active_label or ""),
+                "finished_label": str(clk_finished or ""),
+            },
+            "privacy": {
+                "mic": bool(priv.get("mic_active")),
+                "cam": bool(priv.get("cam_active")),
+                "mic_app": str(priv.get("mic_app") or ""),
+                "cam_app": str(priv.get("cam_app") or ""),
+            },
+            "download": dl,
+            "brightness": bright,
             "weather": {
                 "ok": bool(w.get("ok")),
                 "condition": str(w.get("condition") or "clear_day"),
                 "label": str(w.get("label") or ""),
             },
-            "event_label": "",
+            "event_label": self._refresh_event_label(),
             "model_label": self._current_model_label(),
+            "model_id": (config.LLM_MODEL or "").strip(),
+            "model_presets": [{"id": mid, "label": lbl} for mid, lbl in _MODEL_CYCLE],
             "lyrics": {
                 "header": lyr_hdr,
                 "active_line": lyr_cur,
                 "next_line": lyr_nxt,
+                "progress": lyr_prog,
+                "offset_sec": round(self._lyrics_offset_sec, 1),
+                "status": str(lyr_status or "idle"),
+            },
+            "audio_devices": audio_devs,
+            "clipboard": self._clipboard_items,
+            "suggestions": self.fetch_live_suggestions(),
+            "composio": self.fetch_composio_hub_cards(),
+            "voice": {
+                "recording": self._voice_recording,
+                "status": self._voice_status,
+                "last_text": self._voice_last_text,
             },
             "toast_title": self._toast_title,
             "toast_body": self._toast_body,
+            "toast_source": self._toast_source,
             "toast_seq": self._toast_seq,
         }
 
-    async def run_chat_async(self, query: str, *, with_screen: bool = False) -> str:
+    # ------------------------------------------------------------------
+    # AI Chat, Screen-See, File-Ask & Voice Orb
+    # ------------------------------------------------------------------
+    async def run_chat_async(
+        self, query: str, *, with_screen: bool = False, file_path: str = "", speak_reply: bool = False
+    ) -> str:
         from brain.agent import respond as brain_respond
 
         media_bytes: bytes | None = None
         mime_type: str | None = None
-        if with_screen:
+        if file_path and Path(file_path).is_file():
+            p = Path(file_path)
+            ext = p.suffix.lower()
+            if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+                media_bytes = p.read_bytes()
+                mime_type = "image/png" if ext == ".png" else "image/jpeg"
+            else:
+                try:
+                    snippet = p.read_text(encoding="utf-8", errors="ignore")[:3000]
+                    query = f"{query}\n\n[Attached file `{p.name}`]:\n{snippet}"
+                except Exception:
+                    query = f"{query} (File path: {file_path})"
+        elif with_screen:
             try:
                 from tools.desktop import capture_screen_jpeg
 
@@ -544,30 +914,126 @@ class _RustNotchRuntime:
             job_queue=self.job_queue,
             user_id=self.owner_id,
         )
-        return str(await brain_respond(ctx, query, media_bytes=media_bytes, mime_type=mime_type) or "")
+        reply = str(await brain_respond(ctx, query, media_bytes=media_bytes, mime_type=mime_type) or "")
+        if speak_reply and reply:
+            try:
+                from services import voice as voice_svc
 
-    def run_chat_sync(self, query: str, *, with_screen: bool = False) -> str:
-        coro = self.run_chat_async(query, with_screen=with_screen)
+                await voice_svc.speak_text_local(reply[:500])
+            except Exception:
+                pass
+        return reply
+
+    def run_chat_sync(
+        self, query: str, *, with_screen: bool = False, file_path: str = "", speak_reply: bool = False
+    ) -> str:
+        coro = self.run_chat_async(query, with_screen=with_screen, file_path=file_path, speak_reply=speak_reply)
         if self._loop and self._loop.is_running():
             fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
             return str(fut.result(timeout=90.0) or "")
         return str(asyncio.run(coro) or "")
 
-    def notify(self, title: str, body: str, _source: str = "JARVIS") -> None:
+    def toggle_voice_recording(self) -> dict[str, Any]:
+        """Toggle microphone capture for Voice Cloud Orb; transcribes & asks JARVIS on stop."""
+        if not self._voice_recording:
+            try:
+                import sounddevice as sd
+
+                self._voice_frames = []
+                self._voice_recording = True
+                self._voice_status = "Listening..."
+
+                def _cb(indata: Any, _frames: int, _t: Any, _status: Any) -> None:
+                    if self._voice_recording:
+                        self._voice_frames.append(bytes(indata))
+
+                self._voice_stream = sd.RawInputStream(
+                    samplerate=16000, channels=1, dtype="int16", callback=_cb
+                )
+                self._voice_stream.start()
+                return {"recording": True, "status": "Listening..."}
+            except Exception as exc:
+                self._voice_recording = False
+                self._voice_status = f"Mic error: {exc}"
+                return {"recording": False, "status": self._voice_status}
+        else:
+            self._voice_recording = False
+            self._voice_status = "Thinking..."
+            try:
+                if self._voice_stream is not None:
+                    self._voice_stream.stop()
+                    self._voice_stream.close()
+                    self._voice_stream = None
+            except Exception:
+                pass
+            pcm = b"".join(self._voice_frames)
+            self._voice_frames = []
+
+            def _process() -> None:
+                try:
+                    import io
+                    import wave
+                    from services import voice as voice_svc
+
+                    buf = io.BytesIO()
+                    with wave.open(buf, "wb") as wf:
+                        wf.setnchannels(1)
+                        wf.setsampwidth(2)
+                        wf.setframerate(16000)
+                        wf.writeframes(pcm)
+                    wav_bytes = buf.getvalue()
+                    coro = voice_svc.transcribe_audio(wav_bytes, filename="voice.wav")
+                    if self._loop and self._loop.is_running():
+                        text = asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout=25.0)
+                    else:
+                        text = asyncio.run(coro)
+                    text = (text or "").strip()
+                    if not text:
+                        self._voice_status = "Didn't catch that, Sir."
+                        return
+                    self._voice_status = f"Heard: {text[:45]}"
+                    reply = self.run_chat_sync(text, with_screen=False, speak_reply=True)
+                    self._voice_last_text = reply
+                    self._voice_status = "Ready"
+                except Exception as exc:
+                    self._voice_status = f"Voice error: {exc}"
+
+            threading.Thread(target=_process, name="jarvis-voice-orb", daemon=True).start()
+            return {"recording": False, "status": "Thinking..."}
+
+    def notify(self, title: str, body: str, source: str = "JARVIS") -> None:
         self._toast_title = title
         self._toast_body = body
+        self._toast_source = source or "JARVIS"
         self._toast_seq += 1
 
+    # ------------------------------------------------------------------
+    # HTTP Server + Rust Binary Lifecycle & Hot-Reload Watchdog
+    # ------------------------------------------------------------------
     def start(self) -> bool:
         runtime = self
 
         class _Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
             def log_message(self, format: str, *args: Any) -> None:
                 return
+
+            def _cors(self) -> None:
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+            def do_OPTIONS(self) -> None:
+                self.send_response(204)
+                self._cors()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
             def _send_json(self, code: int, payload: dict[str, Any]) -> None:
                 raw = json.dumps(payload).encode("utf-8")
                 self.send_response(code)
+                self._cors()
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
@@ -587,45 +1053,121 @@ class _RustNotchRuntime:
                     self._send_json(200, {"ok": True})
                 elif self.path == "/state":
                     self._send_json(200, runtime.build_state_payload())
+                elif self.path == "/notes":
+                    self._send_json(200, {"text": runtime.read_notes()})
                 elif self.path.startswith("/cover.png"):
                     png_b = runtime._cover_png
                     if png_b:
                         self.send_response(200)
+                        self._cors()
                         self.send_header("Content-Type", "image/png")
+                        self.send_header("Cache-Control", "no-store")
                         self.send_header("Content-Length", str(len(png_b)))
                         self.end_headers()
                         self.wfile.write(png_b)
                     else:
                         self.send_response(204)
+                        self._cors()
+                        self.send_header("Content-Length", "0")
                         self.end_headers()
                 else:
                     self._send_json(404, {"error": "not_found"})
 
             def do_POST(self) -> None:
+                data = self._read_json()
                 if self.path == "/chat":
-                    data = self._read_json()
                     q = str(data.get("query") or "").strip()
+                    ws = bool(data.get("with_screen", False))
+                    fp = str(data.get("file_path") or "").strip()
                     try:
-                        reply = runtime.run_chat_sync(q, with_screen=False)
+                        reply = runtime.run_chat_sync(q, with_screen=ws, file_path=fp)
                         self._send_json(200, {"reply": reply})
                     except Exception as exc:
                         self._send_json(500, {"reply": f"Error: {exc}"})
                 elif self.path == "/screen-ask":
                     try:
-                        reply = runtime.run_chat_sync("Briefly describe what is on my screen right now, Sir.", with_screen=True)
+                        reply = runtime.run_chat_sync(
+                            "Briefly describe what is on my screen right now, Sir.", with_screen=True
+                        )
                         self._send_json(200, {"reply": reply})
                     except Exception as exc:
                         self._send_json(500, {"reply": f"Error: {exc}"})
                 elif self.path == "/model-cycle":
                     lbl = runtime._cycle_model()
                     self._send_json(200, {"model_label": lbl})
+                elif self.path == "/model-set":
+                    mid = str(data.get("model_id") or "")
+                    lbl = runtime._set_model(mid)
+                    self._send_json(200, {"model_label": lbl})
                 elif self.path == "/seek":
-                    data = self._read_json()
                     try:
                         runtime._timeline.seek_async(float(data.get("seconds", 0.0)))
                     except Exception:
                         pass
                     self._send_json(200, {"ok": True})
+                elif self.path == "/focus-player":
+                    ok = runtime._focus_active_media_player()
+                    self._send_json(200, {"ok": ok})
+                elif self.path == "/timer-start":
+                    sec = max(1, int(data.get("seconds", 300)))
+                    lbl = str(data.get("label") or "Focus Timer")
+                    runtime._clock.start_quick_timer(sec, label=lbl)
+                    self._send_json(200, {"ok": True})
+                elif self.path == "/timer-stop":
+                    runtime._clock.stop_active_timer()
+                    self._send_json(200, {"ok": True})
+                elif self.path == "/audio-device":
+                    from services.notch_extras import invalidate_audio_output_cache, set_default_audio_output_sync
+
+                    did = str(data.get("device_id") or "")
+                    ok = set_default_audio_output_sync(did) if did else False
+                    invalidate_audio_output_cache()
+                    self._send_json(200, {"ok": ok})
+                elif self.path == "/lyrics-offset":
+                    delta = float(data.get("delta", 0.0))
+                    runtime._lyrics_offset_sec = round(max(-5.0, min(5.0, runtime._lyrics_offset_sec + delta)), 1)
+                    self._send_json(200, {"offset_sec": runtime._lyrics_offset_sec})
+                elif self.path == "/clipboard-copy":
+                    ok = runtime._set_clipboard_text(str(data.get("text") or ""))
+                    self._send_json(200, {"ok": ok})
+                elif self.path == "/notes-save":
+                    runtime.save_notes(str(data.get("text") or ""))
+                    self._send_json(200, {"ok": True})
+                elif self.path == "/open-file":
+                    fp = str(data.get("path") or "")
+                    if fp and os.path.exists(fp):
+                        try:
+                            os.startfile(fp)
+                        except Exception:
+                            pass
+                    self._send_json(200, {"ok": True})
+                elif self.path == "/suggestion-done":
+                    sid = str(data.get("id") or "")
+                    if sid:
+                        runtime._done_suggestions.add(sid)
+                    self._send_json(200, {"ok": True})
+                elif self.path == "/composio-connect":
+                    tk = str(data.get("toolkit") or "").strip()
+
+                    def _conn() -> None:
+                        try:
+                            from tools.integrations import composio_connect_app
+
+                            ctx = ToolContext(bot=runtime.bot, chat_id=runtime.owner_id, user_id=runtime.owner_id)
+                            coro = composio_connect_app(ctx, toolkit=tk, open_browser=True)
+                            if runtime._loop and runtime._loop.is_running():
+                                asyncio.run_coroutine_threadsafe(coro, runtime._loop)
+                            else:
+                                asyncio.run(coro)
+                        except Exception:
+                            pass
+
+                    if tk:
+                        threading.Thread(target=_conn, daemon=True).start()
+                    self._send_json(200, {"ok": True})
+                elif self.path == "/voice-toggle":
+                    res = runtime.toggle_voice_recording()
+                    self._send_json(200, res)
                 else:
                     self._send_json(404, {"error": "not_found"})
 
@@ -679,7 +1221,7 @@ class _RustNotchRuntime:
             log.warning("Failed to launch jarvis-notch.exe: %s", exc)
 
     def _watchdog_loop(self) -> None:
-        """Auto-respawn jarvis-notch.exe if it exits or gets rebuilt by `cargo build --release`."""
+        """Auto-respawn jarvis-notch.exe if it exits or gets rebuilt."""
         exe = self._rust_exe_path()
         while not self._stop_event.wait(1.5):
             try:

@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=920, initial-scale=1.0" />
+  <title>The J.A.R.V.I.S Notch</title>
+  <link rel="stylesheet" href="jarvis://localhost/style.css" />
+</head>
+<body>
+  <div id="stage">
+    <!-- Dynamic Island SVG Pitch-Black Silhouette (#07080b, zero outer glow) -->
+    <svg id="island-svg" width="920" height="540" viewBox="0 0 920 540" aria-hidden="true">
+      <defs>
+        <clipPath id="island-clip">
+          <path id="island-clip-path" d="" />
+        </clipPath>
+      </defs>
+      <path id="island-bg-path" d="" fill="#07080b" />
+      <!-- Strictly interior ambient album glow (never bleeds outside notch) -->
+      <g clip-path="url(#island-clip)">
+        <circle id="ambient-glow-1" cx="220" cy="68" r="110" fill="transparent" opacity="0" />
+        <circle id="ambient-glow-2" cx="350" cy="48" r="95" fill="transparent" opacity="0" />
+      </g>
+    </svg>
+
+    <!-- Active Notch Content Container (tracks exact morphing width/height) -->
+    <div id="notch-shell">
+      <!-- Privacy Corner Dots (shown on idle pills when mic/cam active) -->
+      <div id="corner-privacy">
+        <span id="dot-mic" class="priv-dot mic hidden" title="Microphone Active"></span>
+        <span id="dot-cam" class="priv-dot cam hidden" title="Camera Active"></span>
+      </div>
+
+      <!-- ================= IDLE / HOVER MICRO-PILL LAYER ================= -->
+      <div id="pill-layer">
+        <!-- Hover brand pill -->
+        <div id="pill-hover" class="pill-view hidden">
+          <span class="brand-dot"></span>
+          <span class="brand-txt">J.A.R.V.I.S</span>
+        </div>
+
+        <!-- Privacy standalone pill -->
+        <div id="pill-privacy" class="pill-view hidden">
+          <span id="priv-pill-dot" class="priv-dot mic"></span>
+          <span id="priv-pill-txt" class="pill-label">Mic Active</span>
+        </div>
+
+        <!-- Volume / Brightness HUD pill -->
+        <div id="pill-hud" class="pill-view hidden">
+          <span id="hud-icon" class="pill-svg"></span>
+          <div class="hud-track"><div id="hud-fill" class="hud-fill"></div></div>
+          <span id="hud-val" class="pill-val">50%</span>
+        </div>
+
+        <!-- Lock Key pill -->
+        <div id="pill-lock" class="pill-view hidden">
+          <span id="lock-dot" class="status-dot cyan"></span>
+          <span id="lock-txt" class="pill-label">CAPS ON</span>
+        </div>
+
+        <!-- Color Picker Swatch pill -->
+        <div id="pill-color" class="pill-view hidden">
+          <span id="color-swatch" class="color-swatch"></span>
+          <span id="color-hex" class="pill-label">#38BDF8</span>
+        </div>
+
+        <!-- Battery pill -->
+        <div id="pill-battery" class="pill-view hidden">
+          <span id="batt-icon" class="pill-svg"></span>
+          <span id="batt-txt" class="pill-label">Charging</span>
+          <span id="batt-pct" class="pill-val">84%</span>
+        </div>
+
+        <!-- Network pill -->
+        <div id="pill-net" class="pill-view hidden">
+          <span id="net-dot" class="status-dot green"></span>
+          <span id="net-txt" class="pill-label">Wi-Fi Reconnected</span>
+        </div>
+
+        <!-- Bluetooth pill -->
+        <div id="pill-bt" class="pill-view hidden">
+          <span class="pill-svg cyan" id="bt-svg"></span>
+          <span id="bt-name" class="pill-label ellipsis">AirPods Pro</span>
+          <span id="bt-status" class="pill-sub cyan">Connected</span>
+        </div>
+
+        <!-- Downloads Progress / Complete pill -->
+        <div id="pill-download" class="pill-view hidden">
+          <svg id="dl-ring" width="16" height="16" viewBox="0 0 18 18">
+            <circle cx="9" cy="9" r="7" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="2" />
+            <circle id="dl-arc" cx="9" cy="9" r="7" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-dasharray="44" stroke-dashoffset="16" transform="rotate(-90 9 9)" />
+          </svg>
+          <span id="dl-name" class="pill-label ellipsis">Downloading...</span>
+          <span id="dl-detail" class="pill-sub">0 MB</span>
+        </div>
+
+        <!-- Active Call Dual-Voice pill (idle + hover mute) -->
+        <div id="pill-call" class="pill-view hidden">
+          <span id="call-phone-svg" class="pill-svg"></span>
+          <span id="call-dur" class="pill-val green">0:00</span>
+          <canvas id="call-vis" width="38" height="22"></canvas>
+          <button id="call-mute-btn" class="mini-round-btn hidden" title="Toggle Mic Mute"></button>
+        </div>
+
+        <!-- Standalone Timer / Clock pill (idle + hover cancel) -->
+        <div id="pill-clock" class="pill-view hidden">
+          <svg id="clk-dial" width="16" height="16" viewBox="0 0 20 20">
+            <line x1="7.5" y1="2.2" x2="12.5" y2="2.2" stroke="#ff9f0a" stroke-width="1.6" stroke-linecap="round" />
+            <circle cx="10" cy="11" r="6.8" fill="none" stroke="rgba(255,159,10,0.28)" stroke-width="1.6" />
+            <circle id="clk-arc" cx="10" cy="11" r="6.8" fill="none" stroke="#ff9f0a" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="42.7" stroke-dashoffset="0" transform="rotate(-90 10 11)" />
+            <line id="clk-hand" x1="10" y1="11" x2="10" y2="6.2" stroke="#ff9f0a" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          <span id="clk-hover-lbl" class="pill-sub amber hidden">Timer</span>
+          <span id="clk-time" class="pill-val amber">05:00</span>
+          <button id="clk-cancel-btn" class="mini-round-btn danger hidden" title="Cancel Timer"></button>
+        </div>
+
+        <!-- Idle / Hover Music pill (+ optional right-side Timer badge for music_clock!) -->
+        <div id="pill-music" class="pill-view hidden">
+          <div class="mini-cover-wrap">
+            <img id="mini-cover" class="mini-cover hidden" alt="" />
+            <div id="mini-cover-fb" class="mini-cover-fb"></div>
+          </div>
+          <div class="mini-mid">
+            <div id="mini-marquee-wrap" class="mini-marquee-wrap">
+              <span id="mini-track" class="mini-track">Now Playing</span>
+            </div>
+            <div id="mini-controls" class="mini-controls hidden">
+              <button class="mini-ctl" data-media="prev_track" title="Previous"></button>
+              <button class="mini-ctl" data-media="play_pause" title="Play/Pause"></button>
+              <button class="mini-ctl" data-media="next_track" title="Next"></button>
+            </div>
+            <div class="mini-prog-track"><div id="mini-prog-fill" class="mini-prog-fill"></div></div>
+          </div>
+          <canvas id="music-vis" width="36" height="20"></canvas>
+          <div id="music-clock-ext" class="music-clock-ext hidden">
+            <span class="ext-sep"></span>
+            <span id="mc-time" class="pill-val amber">05:00</span>
+            <button id="mc-cancel-btn" class="mini-round-btn danger hidden" title="Cancel Timer"></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= EXPANDED PAGES LAYER (8 FULL PAGES) ================= -->
+      <div id="pages-layer" class="hidden">
+
+        <!-- PAGE 0: WIDE DOCKBAR PC DASHBOARD -->
+        <section id="page-dashboard" class="page hidden">
+          <!-- Section 1: Now Playing Card (magnetically hides when idle) -->
+          <div id="dash-music-sec" class="dash-music hidden">
+            <div id="dash-cover-wrap" class="dash-cover-wrap" title="Click for Synced Lyrics · Right-click to focus player">
+              <img id="dash-cover" class="dash-cover hidden" alt="" />
+              <div id="dash-cover-fb" class="dash-cover-fb"></div>
+              <div id="dash-player-badge" class="player-badge"></div>
+            </div>
+            <div class="dash-media-info">
+              <div id="dash-song" class="dash-song ellipsis">Song Title</div>
+              <div id="dash-artist" class="dash-artist ellipsis">Artist</div>
+              <div class="dash-transport">
+                <button class="tr-btn" data-media="prev_track" title="Previous"></button>
+                <button class="tr-btn primary" id="dash-play-btn" data-media="play_pause" title="Play / Pause"></button>
+                <button class="tr-btn" data-media="next_track" title="Next"></button>
+                <button class="tr-btn" id="dash-lyrics-btn" title="Live Synced Lyrics"></button>
+              </div>
+              <div class="dash-seek-wrap">
+                <div class="seek-times">
+                  <span id="dash-pos">0:00</span>
+                  <span id="dash-dur">0:00</span>
+                </div>
+                <div id="dash-seek-bar" class="seek-bar">
+                  <div id="dash-seek-fill" class="seek-fill"></div>
+                </div>
+              </div>
+            </div>
+            <div class="v-div"></div>
+          </div>
+
+          <!-- Section 2: Month + Weather + Clock + 7-Day Strip + 4-Pill Quick Bar + Event -->
+          <div class="dash-cal">
+            <div class="cal-top">
+              <span id="cal-month" class="cal-month">Dec</span>
+              <div id="cal-weather" class="cal-weather hidden">
+                <span id="cal-w-icon" class="w-svg"></span>
+                <span id="cal-w-temp" class="w-temp">24°</span>
+              </div>
+              <span id="cal-clock" class="cal-clock">10:00 AM</span>
+            </div>
+            <div id="cal-strip" class="cal-strip"></div>
+            <div class="quick-pills">
+              <button class="qpill amber" id="qp-timer">Timer</button>
+              <button class="qpill slate" id="qp-mirror">Mirror</button>
+              <button class="qpill purple" id="qp-snip">Snip</button>
+              <button class="qpill green" id="qp-focus">Focus</button>
+            </div>
+            <div class="cal-event">
+              <span id="cal-ev-icon" class="ev-svg"></span>
+              <span id="cal-ev-text" class="ellipsis">No urgent events today</span>
+            </div>
+          </div>
+
+          <div class="v-div"></div>
+
+          <!-- Section 3: System Monitor (CPU / RAM / DISK) -->
+          <div class="dash-sys">
+            <div class="sys-hdr">
+              <span id="sys-hdr-icon" class="sys-svg"></span>
+              <span>System</span>
+            </div>
+            <div class="sys-row">
+              <span id="cpu-icon" class="sys-svg cyan"></span>
+              <span class="sys-name">CPU</span>
+              <div class="sys-bar"><div id="cpu-fill" class="sys-fill cyan"></div></div>
+              <span id="cpu-val" class="sys-pct">12%</span>
+            </div>
+            <div class="sys-row">
+              <span id="ram-icon" class="sys-svg green"></span>
+              <span class="sys-name">RAM</span>
+              <div class="sys-bar"><div id="ram-fill" class="sys-fill green"></div></div>
+              <span id="ram-val" class="sys-pct">48%</span>
+            </div>
+            <div class="sys-row">
+              <span id="disk-icon" class="sys-svg amber"></span>
+              <span class="sys-name">DISK</span>
+              <div class="sys-bar"><div id="disk-fill" class="sys-fill amber"></div></div>
+              <span id="disk-val" class="sys-pct">61%</span>
+            </div>
+          </div>
+
+          <!-- Section 4: Vertical Volume Slider + Audio Output Switcher -->
+          <div class="dash-vol-col">
+            <div id="vol-slider" class="vol-slider" title="Drag or scroll to change volume">
+              <div id="vol-fill" class="vol-fill"></div>
+            </div>
+            <button id="vol-spk-btn" class="spk-btn" title="Click: Switch Audio Output · Right-click: Mute"></button>
+            <!-- Audio Output Switcher Popover -->
+            <div id="audio-popover" class="audio-popover hidden">
+              <div class="ap-title">Output Device</div>
+              <div id="audio-dev-list" class="ap-list"></div>
+            </div>
+          </div>
+
+          <!-- Section 5: Compact Action Rail (Bento Hub, AI Chat, Connections, Pin, Close) -->
+          <div class="dash-rail">
+            <button class="rail-btn cyan" id="btn-open-chat" title="Quick AI Chat"></button>
+            <button class="rail-btn" id="btn-open-tools" title="Utility Hub (Files, Clipboard, Mirror, Timer)"></button>
+            <button class="rail-btn purple" id="btn-open-hub" title="Suggestions & Composio Connections"></button>
+            <button class="rail-btn" id="btn-pin" title="Pin Notch Open"></button>
+          </div>
+        </section>
+
+        <!-- PAGE 1: 4-TAB UTILITY HUB (File Shelf, Clipboard, Webcam Mirror, Timer & Quick Tools) -->
+        <section id="page-tools" class="page hidden">
+          <div class="page-hdr">
+            <button class="nav-pill" data-nav="dashboard">← Home</button>
+            <div class="seg-tabs" id="tools-tabs">
+              <button class="seg-btn active" data-tab="0">File Shelf</button>
+              <button class="seg-btn" data-tab="1">Clipboard</button>
+              <button class="seg-btn" data-tab="2">Mirror</button>
+              <button class="seg-btn" data-tab="3">Timer & Tools</button>
+            </div>
+            <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
+          </div>
+
+          <!-- Tab 0: File Shelf -->
+          <div class="tool-panel" id="tool-tab-0">
+            <div class="shelf-grid">
+              <div class="shelf-drop" id="shelf-drop-area">
+                <div class="shelf-empty" id="shelf-empty">
+                  <div class="shelf-icon" id="shelf-svg"></div>
+                  <div class="shelf-title">Drop files or images here</div>
+                  <div class="shelf-sub">Park files temporarily or analyze them with JARVIS Vision</div>
+                </div>
+                <div class="shelf-chips" id="shelf-chips"></div>
+              </div>
+              <div class="ask-drop-card" id="ask-jarvis-card">
+                <div id="ask-spark-svg" class="ask-spark"></div>
+                <div class="ask-title">Ask JARVIS</div>
+                <div class="ask-sub">Click any parked file's AI button or drop screenshots for instant analysis</div>
+                <button class="pill-action cyan" id="btn-shelf-snip">Inspect Screen Now</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 1: Clipboard History -->
+          <div class="tool-panel hidden" id="tool-tab-1">
+            <div id="clip-list" class="clip-list"></div>
+          </div>
+
+          <!-- Tab 2: Live Webcam Mirror -->
+          <div class="tool-panel hidden" id="tool-tab-2">
+            <div class="mirror-wrap">
+              <div class="mirror-frame" id="mirror-frame">
+                <video id="mirror-video" autoplay playsinline muted></video>
+                <div id="mirror-status" class="mirror-status">Starting camera...</div>
+              </div>
+              <div class="mirror-controls">
+                <div class="mirror-title">Quick Mirror</div>
+                <div class="mirror-sub">Camera turns off automatically the instant you close or switch tabs.</div>
+                <button class="pill-action" id="btn-mirror-light">Ring Light: Off</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: iPhone 3-Dial Timer + Quick Tools + Notes -->
+          <div class="tool-panel hidden" id="tool-tab-3">
+            <div class="timer-tools-grid">
+              <div class="wheel-box">
+                <div class="wheel-cols">
+                  <div class="wheel-col" data-unit="0">
+                    <div class="w-lbl">H</div>
+                    <button class="w-step" data-dir="1">▲</button>
+                    <div class="w-num" id="wh-0">00</div>
+                    <button class="w-step" data-dir="-1">▼</button>
+                  </div>
+                  <span class="w-colon">:</span>
+                  <div class="wheel-col" data-unit="1">
+                    <div class="w-lbl">M</div>
+                    <button class="w-step" data-dir="1">▲</button>
+                    <div class="w-num" id="wh-1">15</div>
+                    <button class="w-step" data-dir="-1">▼</button>
+                  </div>
+                  <span class="w-colon">:</span>
+                  <div class="wheel-col" data-unit="2">
+                    <div class="w-lbl">S</div>
+                    <button class="w-step" data-dir="1">▲</button>
+                    <div class="w-num" id="wh-2">00</div>
+                    <button class="w-step" data-dir="-1">▼</button>
+                  </div>
+                </div>
+                <div class="timer-presets">
+                  <button class="tp-chip" data-min="5">5m</button>
+                  <button class="tp-chip" data-min="10">10m</button>
+                  <button class="tp-chip" data-min="15">15m</button>
+                  <button class="tp-chip" data-min="25">25m</button>
+                  <button class="tp-chip" data-min="45">45m</button>
+                </div>
+                <div class="timer-actions">
+                  <button class="pill-action green" id="btn-timer-start">Start Timer</button>
+                  <button class="pill-action danger" id="btn-timer-stop">Reset</button>
+                </div>
+              </div>
+              <div class="quick-tools-side">
+                <div class="qt-row">
+                  <button class="qt-card" id="qt-color">Color Picker</button>
+                  <button class="qt-card" id="qt-voice">Voice Orb</button>
+                </div>
+                <textarea id="scratchpad-input" class="scratchpad" placeholder="Quick scratchpad notes (auto-saved)..."></textarea>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- PAGE 2: SYNCED LIVE KARAOKE LYRICS -->
+        <section id="page-lyrics" class="page hidden">
+          <div class="page-hdr">
+            <button class="nav-pill" data-nav="dashboard">← Home</button>
+            <div class="lyr-hdr-mid">
+              <img id="lyr-cover" class="lyr-cover hidden" alt="" />
+              <span id="lyr-title" class="lyr-title ellipsis">Live Synced Lyrics</span>
+            </div>
+            <div class="lyr-offset-grp">
+              <button class="off-btn" id="lyr-minus">-0.5s</button>
+              <span id="lyr-off-val">0.0s</span>
+              <button class="off-btn" id="lyr-plus">+0.5s</button>
+            </div>
+          </div>
+          <div class="lyr-stage">
+            <div id="lyr-active" class="lyr-active">Waiting for synced lyrics...</div>
+            <div id="lyr-next" class="lyr-next"></div>
+          </div>
+          <div class="lyr-footer">
+            <button class="tr-btn" data-media="prev_track"></button>
+            <button class="tr-btn primary" data-media="play_pause"></button>
+            <button class="tr-btn" data-media="next_track"></button>
+          </div>
+        </section>
+
+        <!-- PAGE 3: BORDERLESS QUICK CHAT -->
+        <section id="page-chat" class="page hidden">
+          <div class="page-hdr">
+            <button class="nav-pill" data-nav="dashboard">← Home</button>
+            <button class="model-pill" id="btn-model-cycle" title="Click to switch LLM model">
+              <span class="brand-dot"></span>
+              <span id="chat-model-lbl">JARVIS Qwen 7B</span>
+            </button>
+            <div class="chat-hdr-right">
+              <button class="nav-pill" id="btn-chat-screen" title="Include screenshot with next message">Screen: Off</button>
+              <button class="nav-pill" id="btn-chat-clear">Clear</button>
+            </div>
+          </div>
+          <div id="chat-messages" class="chat-messages">
+            <div class="msg assistant">At your service, Sir. How may I assist you?</div>
+          </div>
+          <form id="chat-form" class="chat-input-row">
+            <input id="chat-input" type="text" autocomplete="off" placeholder="Ask J.A.R.V.I.S. anything..." />
+            <button type="submit" id="chat-send-btn" class="send-btn">Send</button>
+          </form>
+        </section>
+
+        <!-- PAGE 4: VOICE CLOUD ORB -->
+        <section id="page-voice" class="page hidden">
+          <div class="page-hdr">
+            <button class="nav-pill" data-nav="dashboard">← Home</button>
+            <span class="page-title">J.A.R.V.I.S Voice</span>
+            <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
+          </div>
+          <div class="voice-body">
+            <canvas id="voice-orb" width="144" height="144"></canvas>
+            <div id="voice-status" class="voice-status">Click the orb or press Ctrl+Alt+Space to speak</div>
+            <div id="voice-reply" class="voice-reply ellipsis-2"></div>
+            <button id="btn-voice-toggle" class="pill-action cyan">Start Listening</button>
+          </div>
+        </section>
+
+        <!-- PAGE 5: SUGGESTIONS & COMPOSIO CONNECTIONS HUB -->
+        <section id="page-suggestions" class="page hidden">
+          <div class="page-hdr">
+            <button class="nav-pill" data-nav="dashboard">← Home</button>
+            <div class="seg-tabs" id="hub-tabs">
+              <button class="seg-btn active" data-htab="0">Suggestions</button>
+              <button class="seg-btn" data-htab="1">Connections Hub</button>
+            </div>
+            <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
+          </div>
+          <div id="hub-sugg-list" class="hub-list"></div>
+          <div id="hub-comp-list" class="hub-list hidden"></div>
+        </section>
+
+        <!-- PAGE 6: LIVE NOTIFICATION TOAST -->
+        <section id="page-toast" class="page hidden">
+          <div class="toast-row">
+            <div class="toast-badge" id="toast-source">J</div>
+            <div class="toast-body">
+              <div id="toast-title" class="toast-title ellipsis">Notification</div>
+              <div id="toast-text" class="toast-text ellipsis">Message body</div>
+            </div>
+            <div class="toast-actions">
+              <button class="pill-action cyan sm" id="btn-toast-reply">Reply</button>
+              <button class="pill-action sm" id="btn-toast-dismiss">Dismiss</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PAGE 7: TIMER FINISHED TAKEOVER -->
+        <section id="page-timer-done" class="page hidden">
+          <div class="td-row">
+            <div class="td-left">
+              <div class="td-bell" id="td-bell-svg"></div>
+              <div>
+                <div class="td-title">Timer finished!</div>
+                <div id="td-label" class="td-sub">Focus Timer</div>
+              </div>
+            </div>
+            <div class="td-actions">
+              <button class="pill-action amber sm" id="btn-td-more">+1 min</button>
+              <button class="mini-round-btn danger lg" id="btn-td-dismiss" title="Dismiss"></button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+  <script src="jarvis://localhost/app.js"></script>
+</body>
+</html>

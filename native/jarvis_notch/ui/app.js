@@ -1,0 +1,1194 @@
+(() => {
+  "use strict";
+
+  const API = "http://127.0.0.1:18765";
+  const CANVAS_W = 920;
+
+  // All 28 Dynamic Island state dimensions (matching exact polished proportions)
+  const SIZES = {
+    tucked: [76, 3],
+    idle: [96, 7],
+    hover: [176, 22],
+    idle_privacy: [122, 18],
+    idle_lock: [134, 24],
+    idle_color: [172, 26],
+    idle_net: [182, 26],
+    idle_bt: [244, 26],
+    idle_call: [184, 26],
+    hover_call: [232, 36],
+    idle_hud: [212, 26],
+    idle_battery: [194, 26],
+    idle_download: [248, 26],
+    idle_clock: [156, 26],
+    hover_clock: [242, 36],
+    idle_music: [246, 26],
+    hover_music: [276, 28],
+    idle_music_clock: [326, 26],
+    hover_music_clock: [404, 36],
+    dashboard: [596, 150],
+    dashboard_music: [856, 152],
+    tools: [620, 262],
+    lyrics: [580, 222],
+    toast: [422, 80],
+    timer_done: [436, 80],
+    suggestions: [504, 480],
+    chat: [568, 348],
+    chat_active: [568, 476],
+    voice: [456, 288],
+  };
+
+  const EXPANDED = new Set([
+    "dashboard", "tools", "lyrics", "chat", "voice", "suggestions", "toast", "timer_done",
+  ]);
+
+  // Pure inline vector SVG icons — ZERO Windows emojis!
+  const ICONS = {
+    prev: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="3" width="2" height="10" rx="1"/><path d="M13 3.2v9.6a.6.6 0 0 1-.9.5L5.4 8.5a.6.6 0 0 1 0-1l6.7-4.8a.6.6 0 0 1 .9.5Z"/></svg>`,
+    next: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="12" y="3" width="2" height="10" rx="1"/><path d="M3 3.2v9.6a.6.6 0 0 0 .9.5l6.7-4.8a.6.6 0 0 0 0-1L3.9 2.7a.6.6 0 0 0-.9.5Z"/></svg>`,
+    play: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M4.2 2.8v10.4a.6.6 0 0 0 .9.5l8.1-5.2a.6.6 0 0 0 0-1L5.1 2.3a.6.6 0 0 0-.9.5Z"/></svg>`,
+    pause: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="3" width="3.2" height="10" rx="1.2"/><rect x="9.3" y="3" width="3.2" height="10" rx="1.2"/></svg>`,
+    lyrics: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="2.5" y1="4" x2="13.5" y2="4"/><line x1="2.5" y1="8" x2="11.5" y2="8"/><line x1="2.5" y1="12" x2="8.5" y2="12"/></svg>`,
+    close: `<svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="3" x2="11" y2="11"/><line x1="11" y1="3" x2="3" y2="11"/></svg>`,
+    speaker: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 6h2.8L8.4 3v10L4.8 10H2a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2M12.7 3.6a6.2 6.2 0 0 1 0 8.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+    muted: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 6h2.8L8.4 3v10L4.8 10H2a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><path d="M11 6l3.5 4M14.5 6L11 10" stroke="#f87171" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+    sun: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3" fill="#fbbf24"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>`,
+    moon: `<svg width="14" height="14" viewBox="0 0 16 16" fill="#93c5fd"><path d="M13.2 10.2A5.8 5.8 0 0 1 5.8 2.8a5.8 5.8 0 1 0 7.4 7.4Z"/></svg>`,
+    cloud: `<svg width="15" height="15" viewBox="0 0 16 16" fill="#cbd5e1"><path d="M4.5 12.5h7.2a2.8 2.8 0 0 0 .4-5.6A4 4 0 0 0 4.3 6a2.6 2.6 0 0 0 .2 6.5Z"/></svg>`,
+    rain: `<svg width="15" height="15" viewBox="0 0 16 16"><path d="M4.5 10.5h7.2a2.5 2.5 0 0 0 .4-5 3.6 3.6 0 0 0-7-.8 2.3 2.3 0 0 0-.6 5.8Z" fill="#cbd5e1"/><path d="M5.5 12.2l-.8 2M8.5 12.2l-.8 2M11.5 12.2l-.8 2" stroke="#38bdf8" stroke-width="1.4" stroke-linecap="round"/></svg>`,
+    system: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#93c5fd" stroke-width="1.4"><rect x="1.8" y="2.5" width="12.4" height="8.5" rx="2"/><path d="M5.5 13.5h5M8 11v2.5" stroke-linecap="round"/></svg>`,
+    cpu: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#38bdf8" stroke-width="1.4"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.8V4M10 1.8V4M6 12v2.2M10 12v2.2M1.8 6H4M1.8 10H4M12 6h2.2M12 10h2.2" stroke-linecap="round"/></svg>`,
+    ram: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#34d399" stroke-width="1.4"><rect x="2" y="4.2" width="12" height="7.6" rx="1.6"/><path d="M5.2 6.5v3M8 6.5v3M10.8 6.5v3" stroke-linecap="round"/></svg>`,
+    disk: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#fbbf24" stroke-width="1.4"><rect x="2.8" y="2" width="10.4" height="12" rx="2"/><circle cx="8" cy="7.5" r="2.4"/><circle cx="8" cy="7.5" r="0.8" fill="#fbbf24"/></svg>`,
+    cal: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#93c5fd" stroke-width="1.5"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.2 1.6v2.6M10.8 1.6v2.6" stroke-linecap="round"/></svg>`,
+    bento: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4"/></svg>`,
+    sparkles: `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l1.6 4.4 4.4 1.6-4.4 1.6L8 13.5l-1.6-4.4L2 7.5l4.4-1.6L8 1.5Z"/></svg>`,
+    hub: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="2.3"/><circle cx="3" cy="4" r="1.4"/><circle cx="13" cy="4" r="1.4"/><circle cx="8" cy="13.5" r="1.4"/><path d="M4.2 4.8L6.2 6.5M11.8 4.8L9.8 6.5M8 10.3v1.8"/></svg>`,
+    pin: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6l-.8 4.2 2.3 2.3v1.2H3.5V9l2.3-2.3L5 2.5Z"/><path d="M8 10.2V14.5"/></svg>`,
+    phone: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M3.6 2.2c.5-.3 1.2-.2 1.6.3l1.4 1.8c.3.5.3 1.1-.1 1.5l-.8.9c.7 1.3 1.8 2.4 3.1 3.1l.9-.8c.4-.4 1-.4 1.5-.1l1.8 1.4c.5.4.6 1.1.3 1.6-.6 1-1.7 1.6-2.9 1.4C6.5 12.6 3.4 9.5 2.7 5.6c-.2-1.2.4-2.3 1.4-2.9Z"/></svg>`,
+    mic: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="5.5" y="2" width="5" height="7.5" rx="2.5"/><path d="M3.2 7.5a4.8 4.8 0 0 0 9.6 0M8 12.3V14.5"/></svg>`,
+    micOff: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="5.5" y="2" width="5" height="7.5" rx="2.5"/><path d="M2.5 2.5l11 11"/></svg>`,
+    bt: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 5l7 6-3.5 3V2l3.5 3-7 6"/></svg>`,
+    battery: `<svg width="15" height="11" viewBox="0 0 18 12" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1.5" width="13.5" height="9" rx="2"/><rect x="3" y="3.5" width="9.5" height="5" rx="1" fill="currentColor" stroke="none"/><path d="M16.2 4.5v3" stroke-linecap="round"/></svg>`,
+    bell: `<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="#ff9f0a" stroke-width="1.8" stroke-linecap="round"><path d="M10 2.5a5 5 0 0 0-5 5v3.2L3.5 13v1h13v-1L15 10.7V7.5a5 5 0 0 0-5-5Z"/><path d="M8.2 16a2 2 0 0 0 3.6 0"/></svg>`,
+    folder: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="1.7" stroke-linecap="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>`,
+    spotify: `<svg width="14" height="14" viewBox="0 0 24 24" fill="#1ed760"><circle cx="12" cy="12" r="11"/><path d="M7 9.8c3.6-1 7.6-.8 10.5.7M7.7 13.1c2.9-.8 6.2-.6 8.6.6M8.3 16.2c2.3-.6 4.9-.5 6.8.5" fill="none" stroke="#07080b" stroke-width="2" stroke-linecap="round"/></svg>`,
+    apple_music: `<svg width="14" height="14" viewBox="0 0 24 24" fill="#fc3c44"><rect width="24" height="24" rx="6"/><path d="M16 7v7.5a2 2 0 1 1-1.5-1.9V9.3l-5 1.1v5.6a2 2 0 1 1-1.5-1.9V8.5L16 7Z" fill="#fff"/></svg>`,
+    youtube_music: `<svg width="14" height="14" viewBox="0 0 24 24" fill="#ff0033"><circle cx="12" cy="12" r="11"/><circle cx="12" cy="12" r="6.5" fill="none" stroke="#fff" stroke-width="1.6"/><polygon points="10.2,9 15.5,12 10.2,15" fill="#fff"/></svg>`,
+    youtube: `<svg width="14" height="14" viewBox="0 0 24 24" fill="#ff0033"><rect x="1.5" y="4.5" width="21" height="15" rx="4.5"/><polygon points="10,8.5 16,12 10,15.5" fill="#fff"/></svg>`,
+    soundcloud: `<svg width="14" height="14" viewBox="0 0 24 24" fill="#ff5500"><path d="M10.5 17h7.3a3.2 3.2 0 0 0 .3-6.4 4.8 4.8 0 0 0-9.1-1.2V17h1.5ZM6.5 10.8V17M4 12.2V17" stroke="#ff5500" stroke-width="2" stroke-linecap="round"/></svg>`,
+  };
+
+  function ipc(obj) {
+    try { window.ipc.postMessage(JSON.stringify(obj)); } catch (_) {}
+  }
+
+  async function apiPost(path, body = {}) {
+    try {
+      const r = await fetch(`${API}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return await r.json();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  // ================= STATE =================
+  let state = "idle";
+  let curW = 96, curH = 7;
+  let startW = 96, startH = 7, targetW = 96, targetH = 7;
+  let animStart = performance.now(), animDur = 320;
+  let pinned = false;
+  let hasMessages = false;
+  let chatWithScreen = false;
+  let chatBusy = false;
+  let activeToolTab = 0;
+  let activeHubTab = 0;
+  let wheelVals = [0, 15, 0];
+  let parkedFiles = [];
+  let mirrorStream = null;
+  let mirrorLightOn = false;
+
+  // Live hardware & backend state
+  let hw = { spk: 0, mic: 0, vol: 0.5, muted: false, mx: -100, my: -100, inside: false, topStrip: false, cpu: 0, ram: 0, disk: 0, callActive: false, callMuted: false };
+  let be = null;
+  let lastCoverSeq = 0;
+  let lastToastSeq = 0;
+  let lastVol = -1, lastMuted = null;
+  let callStartTs = 0;
+
+  // Transient HUD timers (ms timestamps)
+  let hudUntil = 0, hudKind = "vol", hudPct = 50, hudMuted = false;
+  let lockUntil = 0, lockTxt = "";
+  let colorUntil = 0, colorHex = "#38BDF8";
+  let battUntil = 0, battPct = 100, battChg = false;
+  let netUntil = 0, netOnline = true;
+  let btUntil = 0, btName = "", btConn = true;
+  let toastTimer = null;
+  let chimeTimer = null;
+  let tuckedDodge = false;
+
+  // 60fps Audio Visualizer smoothing arrays
+  const visBars = [0.15, 0.2, 0.25, 0.22, 0.18, 0.14];
+  const callBars = [0.12, 0.12, 0.12, 0.12, 0.12, 0.12];
+  let visPhase = 0, callPhase = 0, orbPhase = 0;
+
+  // DOM refs
+  const bgPath = document.getElementById("island-bg-path");
+  const clipPathEl = document.getElementById("island-clip-path");
+  const glow1 = document.getElementById("ambient-glow-1");
+  const glow2 = document.getElementById("ambient-glow-2");
+  const shell = document.getElementById("notch-shell");
+  const pillLayer = document.getElementById("pill-layer");
+  const pagesLayer = document.getElementById("pages-layer");
+
+  function fmtMMSS(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    if (h > 0) return `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
+
+  // ================= SILKY ZERO-BOUNCE MORPH ENGINE =================
+  function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
+
+  function resolveSizeKey(st) {
+    if (st === "chat" && hasMessages) return "chat_active";
+    if (st === "dashboard") {
+      const m = be && be.media;
+      return (m && (m.playing || m.paused_grace)) ? "dashboard_music" : "dashboard";
+    }
+    return st;
+  }
+
+  function setState(next, durMs = 340) {
+    if (state === next && next !== "dashboard" && next !== "chat") return;
+    const prev = state;
+    if (prev === "tools" && next !== "tools") stopMirrorCamera();
+    if (prev === "timer_done" && next !== "timer_done") stopChimeLoop();
+    if (prev === "toast" && next !== "toast" && toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+
+    state = next;
+    const key = resolveSizeKey(next);
+    let [tw, th] = SIZES[key] || SIZES.idle;
+    // Extra room for privacy dots on compact pills
+    const priv = be && be.privacy;
+    if (!EXPANDED.has(next) && key !== "idle" && key !== "tucked" && priv && (priv.mic || priv.cam)) {
+      tw += 18;
+    }
+
+    if (Math.abs(tw - targetW) > 0.5 || Math.abs(th - targetH) > 0.5) {
+      startW = curW; startH = curH;
+      targetW = tw; targetH = th;
+      animStart = performance.now();
+      animDur = durMs;
+      ipc({ cmd: "bounds", w: tw, h: th, expanded: EXPANDED.has(next), pinned });
+    }
+
+    syncVisibleLayers();
+  }
+
+  function updateIslandSVG(nw, nh) {
+    const cx = CANVAS_W * 0.5;
+    const left = cx - nw * 0.5;
+    const right = cx + nw * 0.5;
+    const ear = nh > 30 ? 16 : Math.max(3.5, nh * 0.55);
+    const r = nh > 60 ? 28 : Math.min(18, Math.max(3, nh * 0.58));
+    const yBot = Math.max(ear, nh - r);
+    const d = `M ${left - ear} 0 Q ${left} 0 ${left} ${ear} L ${left} ${yBot} Q ${left} ${nh} ${left + r} ${nh} L ${right - r} ${nh} Q ${right} ${nh} ${right} ${yBot} L ${right} ${ear} Q ${right} 0 ${right + ear} 0 Z`;
+    bgPath.setAttribute("d", d);
+    clipPathEl.setAttribute("d", d);
+    shell.style.width = `${nw.toFixed(1)}px`;
+    shell.style.height = `${nh.toFixed(1)}px`;
+    shell.style.borderBottomLeftRadius = `${r.toFixed(1)}px`;
+    shell.style.borderBottomRightRadius = `${r.toFixed(1)}px`;
+  }
+
+  function syncVisibleLayers() {
+    const isExp = EXPANDED.has(state);
+    pillLayer.classList.toggle("hidden", isExp);
+    pagesLayer.classList.toggle("hidden", !isExp);
+    if (isExp) {
+      requestAnimationFrame(() => pagesLayer.classList.add("visible"));
+      document.querySelectorAll(".page").forEach((el) => el.classList.add("hidden"));
+      const map = {
+        dashboard: "page-dashboard",
+        tools: "page-tools",
+        lyrics: "page-lyrics",
+        chat: "page-chat",
+        voice: "page-voice",
+        suggestions: "page-suggestions",
+        toast: "page-toast",
+        timer_done: "page-timer-done",
+      };
+      const el = document.getElementById(map[state]);
+      if (el) el.classList.remove("hidden");
+      if (state === "chat") {
+        ipc({ cmd: "focus_window" });
+        setTimeout(() => document.getElementById("chat-input").focus(), 60);
+      }
+      if (state === "tools" && activeToolTab === 2) startMirrorCamera();
+    } else {
+      pagesLayer.classList.remove("visible");
+      document.querySelectorAll(".pill-view").forEach((el) => el.classList.add("hidden"));
+      if (state === "hover") document.getElementById("pill-hover").classList.remove("hidden");
+      else if (state === "idle_privacy") document.getElementById("pill-privacy").classList.remove("hidden");
+      else if (state === "idle_hud") document.getElementById("pill-hud").classList.remove("hidden");
+      else if (state === "idle_lock") document.getElementById("pill-lock").classList.remove("hidden");
+      else if (state === "idle_color") document.getElementById("pill-color").classList.remove("hidden");
+      else if (state === "idle_battery") document.getElementById("pill-battery").classList.remove("hidden");
+      else if (state === "idle_net") document.getElementById("pill-net").classList.remove("hidden");
+      else if (state === "idle_bt") document.getElementById("pill-bt").classList.remove("hidden");
+      else if (state === "idle_download") document.getElementById("pill-download").classList.remove("hidden");
+      else if (state === "idle_call" || state === "hover_call") {
+        document.getElementById("pill-call").classList.remove("hidden");
+        document.getElementById("call-mute-btn").classList.toggle("hidden", state !== "hover_call");
+      } else if (state === "idle_clock" || state === "hover_clock") {
+        document.getElementById("pill-clock").classList.remove("hidden");
+        document.getElementById("clk-hover-lbl").classList.toggle("hidden", state !== "hover_clock");
+        document.getElementById("clk-cancel-btn").classList.toggle("hidden", state !== "hover_clock");
+      } else if (
+        state === "idle_music" || state === "hover_music" ||
+        state === "idle_music_clock" || state === "hover_music_clock"
+      ) {
+        document.getElementById("pill-music").classList.remove("hidden");
+        const isHov = state === "hover_music" || state === "hover_music_clock";
+        const hasClk = state === "idle_music_clock" || state === "hover_music_clock";
+        document.getElementById("mini-marquee-wrap").classList.toggle("hidden", isHov);
+        document.getElementById("mini-controls").classList.toggle("hidden", !isHov);
+        document.getElementById("music-clock-ext").classList.toggle("hidden", !hasClk);
+        document.getElementById("mc-cancel-btn").classList.toggle("hidden", !(hasClk && isHov));
+      }
+    }
+
+    // Interior ambient album glow ONLY on DashboardMusic & Lyrics
+    const showGlow = (state === "dashboard" && resolveSizeKey("dashboard") === "dashboard_music") || state === "lyrics";
+    if (showGlow && be && be.media && be.media.palette && be.media.palette.length >= 2) {
+      const [c0, c1] = be.media.palette;
+      glow1.setAttribute("fill", `rgba(${c0[0]},${c0[1]},${c0[2]},0.20)`);
+      glow2.setAttribute("fill", `rgba(${c1[0]},${c1[1]},${c1[2]},0.14)`);
+      glow1.setAttribute("opacity", "1");
+      glow2.setAttribute("opacity", "1");
+    } else {
+      glow1.setAttribute("opacity", "0");
+      glow2.setAttribute("opacity", "0");
+    }
+  }
+
+  // ================= 60FPS CANVAS VISUALIZERS =================
+  function draw6Bars(canvasId, bars, colors) {
+    const cv = document.getElementById(canvasId);
+    if (!cv) return;
+    const ctx = cv.getContext("2d");
+    const w = cv.width, h = cv.height;
+    ctx.clearRect(0, 0, w, h);
+    const bw = 3, gap = 2.6;
+    const startX = (w - (6 * bw + 5 * gap)) * 0.5;
+    for (let i = 0; i < 6; i++) {
+      const bh = Math.max(2.6, Math.min(h - 3, bars[i] * (h - 2)));
+      const bx = startX + i * (bw + gap);
+      const by = (h - bh) * 0.5;
+      const c = colors[i];
+      ctx.save();
+      ctx.shadowColor = `rgba(${c[0]},${c[1]},${c[2]},0.75)`;
+      ctx.shadowBlur = 5;
+      ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 1.5);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawVoiceOrb() {
+    const cv = document.getElementById("voice-orb");
+    if (!cv || state !== "voice") return;
+    const ctx = cv.getContext("2d");
+    const w = cv.width, h = cv.height, cx = w / 2, cy = h / 2;
+    ctx.clearRect(0, 0, w, h);
+    const recording = be && be.voice && be.voice.recording;
+    const energy = Math.min(1, (hw.mic * 2.2) + (hw.spk * 1.4));
+    orbPhase += 0.045 + energy * 0.08;
+    const baseR = 38 + energy * 14 + Math.sin(orbPhase) * 3;
+    const grad = ctx.createRadialGradient(
+      cx + Math.cos(orbPhase) * 8, cy + Math.sin(orbPhase * 1.3) * 8, 6,
+      cx, cy, baseR + 18
+    );
+    if (recording) {
+      grad.addColorStop(0, "rgba(56, 189, 248, 0.95)");
+      grad.addColorStop(0.5, "rgba(168, 85, 247, 0.72)");
+      grad.addColorStop(1, "rgba(56, 189, 248, 0)");
+    } else {
+      grad.addColorStop(0, "rgba(96, 165, 250, 0.85)");
+      grad.addColorStop(0.55, "rgba(56, 189, 248, 0.35)");
+      grad.addColorStop(1, "rgba(56, 189, 248, 0)");
+    }
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, baseR + 18, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Main 60fps animation frame
+  function animLoop(now) {
+    const t = Math.min(1, (now - animStart) / Math.max(1, animDur));
+    const e = easeOutQuart(t);
+    curW = startW + (targetW - startW) * e;
+    curH = startH + (targetH - startH) * e;
+    updateIslandSVG(curW, curH);
+
+    // Update 60fps music & call visualizers
+    const dbSpk = hw.spk > 1e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(hw.spk) + 42) / 42)) : 0;
+    const dbMic = hw.mic > 1e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(hw.mic) + 42) / 42)) : 0;
+    visPhase += 0.11 + dbSpk * 0.22;
+    const shapes = [0.74, 0.94, 1.0, 0.92, 0.82, 0.70];
+    const offs = [0, 1.15, 2.35, 0.75, 1.95, 3.15];
+    for (let i = 0; i < 6; i++) {
+      const wave = 0.32 + 0.68 * Math.abs(Math.sin(visPhase * (0.95 + i * 0.14) + offs[i]));
+      const target = Math.max(0.14, dbSpk * shapes[i] * wave);
+      visBars[i] += (target - visBars[i]) * (target > visBars[i] ? 0.55 : 0.22);
+    }
+    if (state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock") {
+      const pal = (be && be.media && be.media.palette && be.media.palette.length >= 3)
+        ? be.media.palette
+        : [[56, 189, 248], [168, 85, 247], [52, 211, 153]];
+      draw6Bars("music-vis", visBars, [pal[0], pal[0], pal[1], pal[1], pal[2], pal[2]]);
+    }
+
+    if (hw.callActive) {
+      callPhase += 0.14;
+      const myLvl = hw.callMuted ? 0 : dbMic;
+      for (let i = 0; i < 6; i++) {
+        const lvl = i < 3 ? myLvl : dbSpk;
+        const w = 0.35 + 0.65 * Math.abs(Math.sin(callPhase + i * 1.1));
+        const tgt = Math.max(0.12, lvl * w);
+        callBars[i] += (tgt - callBars[i]) * 0.45;
+      }
+      if (state === "idle_call" || state === "hover_call") {
+        const myC = hw.callMuted ? [255, 69, 58] : [48, 209, 88];
+        const otC = [255, 159, 10];
+        draw6Bars("call-vis", callBars, [myC, myC, myC, otC, otC, otC]);
+        document.getElementById("call-dur").textContent = fmtMMSS((Date.now() - callStartTs) / 1000);
+      }
+    }
+
+    // Live karaoke vocal-energy glow
+    if (state === "lyrics") {
+      const lyrEl = document.getElementById("lyr-active");
+      const glowPx = Math.round(6 + dbSpk * 18);
+      const pal0 = (be && be.media && be.media.palette && be.media.palette[0]) || [56, 189, 248];
+      lyrEl.style.textShadow = `0 0 ${glowPx}px rgba(${pal0[0]},${pal0[1]},${pal0[2]},${(0.35 + dbSpk * 0.55).toFixed(2)})`;
+    }
+
+    drawVoiceOrb();
+    requestAnimationFrame(animLoop);
+  }
+
+  // ================= 60FPS RUST TELEMETRY RECEIVER =================
+  window.__jarvisTick = (d) => {
+    hw = d;
+    const nowMs = Date.now();
+
+    // Hotkeys
+    if (d.hkDash) {
+      if (EXPANDED.has(state)) setState("idle", 340);
+      else setState("dashboard", 360);
+    }
+    if (d.hkVoice) {
+      if (state === "voice") setState("idle", 340);
+      else setState("voice", 360);
+    }
+    if (d.hkEsc && EXPANDED.has(state) && state !== "timer_done") {
+      setState("idle", 300);
+    }
+    if (d.clickOut && EXPANDED.has(state) && !pinned && state !== "timer_done") {
+      document.getElementById("audio-popover").classList.add("hidden");
+      setState("idle", 340);
+    }
+
+    // Volume HUD change detection
+    if (lastVol >= 0 && (Math.abs(d.vol - lastVol) > 0.012 || d.muted !== lastMuted)) {
+      hudKind = "vol";
+      hudPct = Math.round(d.vol * 100);
+      hudMuted = d.muted;
+      if (!EXPANDED.has(state)) hudUntil = nowMs + 1750;
+    }
+    lastVol = d.vol; lastMuted = d.muted;
+
+    // Update Dashboard Volume Slider & System Monitor live
+    const vf = document.getElementById("vol-fill");
+    vf.style.height = `${Math.round(d.vol * 100)}%`;
+    vf.classList.toggle("muted", d.muted);
+    document.getElementById("vol-spk-btn").innerHTML = d.muted ? ICONS.muted : ICONS.speaker;
+
+    document.getElementById("cpu-fill").style.width = `${d.cpu}%`;
+    document.getElementById("cpu-val").textContent = `${d.cpu}%`;
+    document.getElementById("ram-fill").style.width = `${d.ram}%`;
+    document.getElementById("ram-val").textContent = `${d.ram}%`;
+    document.getElementById("disk-fill").style.width = `${d.disk}%`;
+    document.getElementById("disk-val").textContent = `${d.disk}%`;
+
+    // Lock / Battery / Network / Bluetooth events
+    if (d.lockEv) {
+      lockTxt = `${d.lockEv[0]} ${d.lockEv[1] ? "ON" : "OFF"}`;
+      document.getElementById("lock-txt").textContent = lockTxt;
+      document.getElementById("lock-dot").className = `status-dot ${d.lockEv[1] ? "cyan" : "amber"}`;
+      lockUntil = nowMs + 1300;
+    }
+    if (d.battEv) {
+      battPct = d.battEv[0]; battChg = d.battEv[1];
+      document.getElementById("batt-txt").textContent = battChg ? "Charging" : "Low Battery";
+      document.getElementById("batt-pct").textContent = `${battPct}%`;
+      document.getElementById("batt-icon").className = `pill-svg ${battChg ? "green" : "amber"}`;
+      battUntil = nowMs + 2800;
+    }
+    if (d.netEv !== null && d.netEv !== undefined) {
+      netOnline = d.netEv;
+      document.getElementById("net-dot").className = `status-dot ${netOnline ? "green" : "amber"}`;
+      document.getElementById("net-txt").textContent = netOnline ? "Wi-Fi Reconnected" : "No Internet";
+      netUntil = nowMs + 2500;
+    }
+    if (d.btEv) {
+      btName = d.btEv[0]; btConn = d.btEv[1];
+      document.getElementById("bt-name").textContent = btName;
+      document.getElementById("bt-status").textContent = btConn ? "Connected" : "Disconnected";
+      document.getElementById("bt-status").className = `pill-sub ${btConn ? "cyan" : ""}`;
+      btUntil = nowMs + 3200;
+    }
+
+    // Active Call tracking
+    if (d.callActive && callStartTs === 0) callStartTs = nowMs;
+    if (!d.callActive) callStartTs = 0;
+    const callColor = d.callMuted ? "red" : "green";
+    document.getElementById("call-phone-svg").className = `pill-svg ${callColor}`;
+    document.getElementById("call-dur").className = `pill-val ${callColor}`;
+    document.getElementById("call-mute-btn").innerHTML = d.callMuted ? ICONS.micOff : ICONS.mic;
+
+    // Resolve Idle / Hover Micro-Pill State Machine when not expanded
+    if (!EXPANDED.has(state)) {
+      const cx = CANVAS_W * 0.5;
+      const dx = Math.abs(d.mx - cx);
+      const inCenter = dx <= Math.max(175, curW * 0.5 + 28);
+      if (inCenter && d.my <= 2) tuckedDodge = false;
+      else if (inCenter && d.my >= 3 && d.my <= 56 && !d.inside) tuckedDodge = true;
+      else if (!inCenter || d.my > 58) tuckedDodge = false;
+
+      const hovered = d.inside || d.topStrip;
+      const mActive = Boolean(be && be.media && be.media.playing);
+      const clkActive = Boolean(be && be.clock && be.clock.active);
+      const dlActive = Boolean(be && be.download && (be.download.active || be.download.completed));
+      const priv = be && be.privacy;
+      const privActive = Boolean(priv && (priv.mic || priv.cam));
+
+      let desired = "idle";
+      if (nowMs < hudUntil) {
+        desired = "idle_hud";
+        document.getElementById("hud-icon").innerHTML = hudKind === "bright" ? ICONS.sun : (hudMuted ? ICONS.muted : ICONS.speaker);
+        document.getElementById("hud-fill").style.width = `${hudMuted && hudKind === "vol" ? 0 : hudPct}%`;
+        document.getElementById("hud-fill").style.background = hudKind === "bright" ? "#fbbf24" : (hudMuted ? "#f87171" : "#60a5fa");
+        document.getElementById("hud-val").textContent = (hudMuted && hudKind === "vol") ? "Mute" : `${hudPct}%`;
+      } else if (nowMs < lockUntil) desired = "idle_lock";
+      else if (nowMs < colorUntil) desired = "idle_color";
+      else if (nowMs < btUntil) desired = "idle_bt";
+      else if (nowMs < netUntil) desired = "idle_net";
+      else if (nowMs < battUntil) desired = "idle_battery";
+      else if (dlActive) desired = "idle_download";
+      else if (d.callActive) desired = hovered ? "hover_call" : "idle_call";
+      else if (mActive && clkActive) desired = hovered ? "hover_music_clock" : "idle_music_clock";
+      else if (clkActive) desired = hovered ? "hover_clock" : "idle_clock";
+      else if (mActive) desired = hovered ? "hover_music" : "idle_music";
+      else if (hovered) desired = "hover";
+      else if (privActive && !tuckedDodge) desired = "idle_privacy";
+      else if (tuckedDodge) desired = "tucked";
+
+      if (desired !== state) setState(desired, desired === "tucked" ? 300 : 280);
+    }
+  };
+
+  // ================= PYTHON BACKEND POLLING (550ms) =================
+  async function pollBackend() {
+    try {
+      const r = await fetch(`${API}/state`);
+      if (!r.ok) return;
+      be = await r.json();
+      applyBackendState();
+    } catch (_) {}
+  }
+
+  function applyBackendState() {
+    if (!be) return;
+    const m = be.media || {};
+    const clk = be.clock || {};
+    const priv = be.privacy || {};
+    const dl = be.download || {};
+    const w = be.weather || {};
+    const lyr = be.lyrics || {};
+
+    // Brightness HUD trigger
+    if (be.brightness !== null && be.brightness !== undefined) {
+      hudKind = "bright"; hudPct = be.brightness; hudMuted = false;
+      if (!EXPANDED.has(state)) hudUntil = Date.now() + 1800;
+    }
+
+    // Cover Art Refresh
+    if (m.cover_seq && m.cover_seq !== lastCoverSeq) {
+      lastCoverSeq = m.cover_seq;
+      const url = `${API}/cover.png?v=${m.cover_seq}`;
+      for (const [imgId, fbId] of [["mini-cover", "mini-cover-fb"], ["dash-cover", "dash-cover-fb"], ["lyr-cover", null]]) {
+        const img = document.getElementById(imgId);
+        img.onload = () => {
+          img.classList.remove("hidden");
+          if (fbId) document.getElementById(fbId).classList.add("hidden");
+        };
+        img.src = url;
+      }
+    }
+
+    // Media info + marquee + progress + player badge
+    const pal0 = (m.palette && m.palette[0]) || [56, 189, 248];
+    const accent = `rgb(${pal0[0]},${pal0[1]},${pal0[2]})`;
+    const miniTrack = document.getElementById("mini-track");
+    const trackText = m.track || "Now Playing";
+    if (miniTrack.textContent !== trackText) {
+      miniTrack.textContent = trackText;
+      const wrapW = document.getElementById("mini-marquee-wrap").clientWidth || 150;
+      const over = miniTrack.scrollWidth - wrapW;
+      if (over > 6) {
+        miniTrack.style.setProperty("--marq-dist", `-${over + 10}px`);
+        miniTrack.classList.add("scrolling");
+      } else {
+        miniTrack.classList.remove("scrolling");
+      }
+    }
+    const prog = m.dur_sec > 0 ? Math.max(0, Math.min(100, (m.pos_sec / m.dur_sec) * 100)) : 0;
+    document.getElementById("mini-prog-fill").style.width = `${prog}%`;
+    document.getElementById("mini-prog-fill").style.background = accent;
+    document.getElementById("dash-seek-fill").style.width = `${prog}%`;
+    document.getElementById("dash-seek-fill").style.background = accent;
+    document.getElementById("dash-song").textContent = m.song || m.track || "Not Playing";
+    document.getElementById("dash-artist").textContent = m.artist || m.source || "";
+    document.getElementById("dash-pos").textContent = fmtMMSS(m.pos_sec);
+    document.getElementById("dash-dur").textContent = fmtMMSS(m.dur_sec);
+    document.getElementById("dash-play-btn").innerHTML = m.playing ? ICONS.pause : ICONS.play;
+    const badgeIcon = ICONS[m.source_app] || ICONS.spotify;
+    document.getElementById("dash-player-badge").innerHTML = badgeIcon;
+
+    const showDashMusic = Boolean(m.playing || m.paused_grace);
+    document.getElementById("dash-music-sec").classList.toggle("hidden", !showDashMusic);
+    if (state === "dashboard") setState("dashboard", 340);
+
+    // Timer / Clock dial sync
+    if (clk.active) {
+      const f = Math.max(0, Math.min(1, clk.frac || 0));
+      document.getElementById("clk-time").textContent = clk.formatted || "00:00";
+      document.getElementById("mc-time").textContent = clk.formatted || "00:00";
+      const circ = 42.7;
+      document.getElementById("clk-arc").setAttribute("stroke-dashoffset", String((1 - f) * circ));
+      const ang = -Math.PI * 0.5 + 2 * Math.PI * f;
+      document.getElementById("clk-hand").setAttribute("x2", String(10 + Math.cos(ang) * 4.8));
+      document.getElementById("clk-hand").setAttribute("y2", String(11 + Math.sin(ang) * 4.8));
+      document.getElementById("qp-focus").classList.add("active");
+    } else {
+      document.getElementById("qp-focus").classList.remove("active");
+    }
+
+    // Timer Finished Takeover!
+    if (clk.finished_label) {
+      document.getElementById("td-label").textContent = clk.finished_label;
+      setState("timer_done", 380);
+      startChimeLoop();
+    }
+
+    // Privacy indicators
+    const showCornerPriv = !EXPANDED.has(state) && state !== "idle" && state !== "tucked" && state !== "idle_privacy";
+    document.getElementById("dot-mic").classList.toggle("hidden", !(showCornerPriv && priv.mic && !hw.callActive));
+    document.getElementById("dot-cam").classList.toggle("hidden", !(showCornerPriv && priv.cam));
+    if (priv.mic || priv.cam) {
+      document.getElementById("priv-pill-dot").className = `priv-dot ${priv.cam ? "cam" : "mic"}`;
+      document.getElementById("priv-pill-txt").textContent = priv.cam ? "Camera Active" : "Mic Active";
+    }
+
+    // Downloads pill
+    if (dl.active || dl.completed) {
+      document.getElementById("dl-name").textContent = dl.filename || "Download";
+      document.getElementById("dl-detail").textContent = dl.completed ? "Done" : (dl.detail || "");
+      document.getElementById("dl-arc").setAttribute("stroke", dl.completed ? "#30d158" : "#38bdf8");
+      document.getElementById("dl-arc").setAttribute("stroke-dashoffset", dl.completed ? "0" : "14");
+    }
+
+    // Weather & Event
+    const wBox = document.getElementById("cal-weather");
+    if (w.ok && w.label) {
+      wBox.classList.remove("hidden");
+      document.getElementById("cal-w-temp").textContent = w.label;
+      const wMap = { clear_day: ICONS.sun, clear_night: ICONS.moon, rain: ICONS.rain };
+      document.getElementById("cal-w-icon").innerHTML = wMap[w.condition] || ICONS.cloud;
+    } else {
+      wBox.classList.add("hidden");
+    }
+    document.getElementById("cal-ev-text").textContent = be.event_label || "No urgent events today";
+
+    // Lyrics
+    document.getElementById("lyr-title").textContent = lyr.header || "Live Synced Lyrics";
+    document.getElementById("lyr-active").textContent = lyr.active_line || (m.playing ? "Searching synced lyrics..." : "Play a track to see live lyrics");
+    document.getElementById("lyr-next").textContent = lyr.next_line || "";
+    document.getElementById("lyr-off-val").textContent = `${lyr.offset_sec >= 0 ? "+" : ""}${Number(lyr.offset_sec || 0).toFixed(1)}s`;
+
+    // Model Switcher Label
+    if (be.model_label) document.getElementById("chat-model-lbl").textContent = be.model_label;
+
+    // Audio Output Devices
+    renderAudioDevices(be.audio_devices || []);
+
+    // Clipboard History
+    renderClipboard(be.clipboard || []);
+
+    // Suggestions & Composio Hub
+    renderHub(be.suggestions || [], be.composio || []);
+
+    // Voice Orb status
+    if (be.voice) {
+      document.getElementById("voice-status").textContent = be.voice.status || "Ready";
+      document.getElementById("voice-reply").textContent = be.voice.last_text || "";
+      document.getElementById("btn-voice-toggle").textContent = be.voice.recording ? "Stop & Send" : "Start Listening";
+    }
+
+    // Live Notification Toast
+    if (be.toast_seq && be.toast_seq !== lastToastSeq) {
+      lastToastSeq = be.toast_seq;
+      document.getElementById("toast-source").textContent = (be.toast_source || "J").slice(0, 1).toUpperCase();
+      document.getElementById("toast-title").textContent = be.toast_title || "JARVIS";
+      document.getElementById("toast-text").textContent = be.toast_body || "";
+      setState("toast", 340);
+      toastTimer = setTimeout(() => { if (state === "toast") setState("idle", 360); }, 5500);
+    }
+  }
+
+  // ================= CALENDAR & CLOCK RENDERING =================
+  function updateCalendarClock() {
+    const now = new Date();
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    document.getElementById("cal-month").textContent = months[now.getMonth()];
+    let hr = now.getHours() % 12; if (hr === 0) hr = 12;
+    const ampm = now.getHours() >= 12 ? "PM" : "AM";
+    document.getElementById("cal-clock").textContent = `${hr}:${String(now.getMinutes()).padStart(2, "0")} ${ampm}`;
+
+    const strip = document.getElementById("cal-strip");
+    const shortD = ["M", "T", "W", "T", "F", "S", "S"];
+    const longD = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+    const wd = (now.getDay() + 6) % 7; // 0=Mon..6=Sun
+    let html = "";
+    for (let i = 0; i < 7; i++) {
+      const dt = new Date(now);
+      dt.setDate(now.getDate() + (i - wd));
+      const isToday = i === wd;
+      const cls = `cal-day-col${isToday ? " today" : ""}${i === 5 ? " sat" : ""}`;
+      html += `<div class="${cls}"><span class="cal-dow">${isToday ? longD[i] : shortD[i]}</span><span class="cal-num">${dt.getDate()}</span></div>`;
+    }
+    strip.innerHTML = html;
+  }
+
+  // ================= SUB-WIDGET RENDERERS =================
+  let lastAudioSig = "";
+  function renderAudioDevices(devs) {
+    const sig = JSON.stringify(devs);
+    if (sig === lastAudioSig) return;
+    lastAudioSig = sig;
+    const list = document.getElementById("audio-dev-list");
+    if (!devs.length) { list.innerHTML = `<div class="ap-item">Default Audio</div>`; return; }
+    list.innerHTML = "";
+    for (const d of devs) {
+      const b = document.createElement("button");
+      b.className = `ap-item${d.is_default ? " active" : ""}`;
+      b.textContent = d.name || d.id;
+      b.onclick = async () => {
+        await apiPost("/audio-device", { device_id: d.id });
+        document.getElementById("audio-popover").classList.add("hidden");
+        pollBackend();
+      };
+      list.appendChild(b);
+    }
+  }
+
+  let lastClipSig = "";
+  function renderClipboard(items) {
+    const sig = JSON.stringify(items);
+    if (sig === lastClipSig) return;
+    lastClipSig = sig;
+    const list = document.getElementById("clip-list");
+    if (!items.length) {
+      list.innerHTML = `<div class="shelf-empty" style="margin:auto"><div class="shelf-title">Clipboard history is empty</div><div class="shelf-sub">Copy text anywhere on Windows and it appears here automatically</div></div>`;
+      return;
+    }
+    list.innerHTML = "";
+    for (const txt of items) {
+      const row = document.createElement("div");
+      row.className = "clip-row";
+      const sp = document.createElement("span");
+      sp.className = "clip-text ellipsis";
+      sp.textContent = txt.replace(/\s+/g, " ");
+      const bCopy = document.createElement("button");
+      bCopy.className = "pill-action sm";
+      bCopy.textContent = "Copy";
+      bCopy.onclick = async () => {
+        await apiPost("/clipboard-copy", { text: txt });
+        bCopy.textContent = "Copied!";
+        setTimeout(() => (bCopy.textContent = "Copy"), 1100);
+      };
+      const bAsk = document.createElement("button");
+      bAsk.className = "pill-action cyan sm";
+      bAsk.textContent = "Ask AI";
+      bAsk.onclick = () => sendChatMessage(`Explain or help with this snippet:\n${txt.slice(0, 800)}`);
+      row.append(sp, bCopy, bAsk);
+      list.appendChild(row);
+    }
+  }
+
+  let lastHubSig = "";
+  function renderHub(suggs, comps) {
+    const sig = JSON.stringify({ suggs, comps });
+    if (sig === lastHubSig) return;
+    lastHubSig = sig;
+
+    const sEl = document.getElementById("hub-sugg-list");
+    sEl.innerHTML = "";
+    if (!suggs.length) {
+      sEl.innerHTML = `<div class="shelf-empty" style="margin:auto"><div class="shelf-title">All caught up, Sir!</div><div class="shelf-sub">Switch to Connections Hub to link Gmail, Calendar, Drive, or GitHub.</div></div>`;
+    } else {
+      for (const s of suggs) {
+        const card = document.createElement("div");
+        card.className = "hub-card";
+        card.innerHTML = `<div class="hub-card-info"><div class="hub-card-title">${s.title}</div><div class="hub-card-meta">${s.meta}</div><div class="hub-card-body">${s.body}</div></div>`;
+        const acts = document.createElement("div");
+        acts.className = "hub-card-acts";
+        const bRun = document.createElement("button");
+        bRun.className = "pill-action cyan sm";
+        bRun.textContent = s.btn || "Run";
+        bRun.onclick = () => sendChatMessage(s.prompt, s.auto_see === "true");
+        const bDone = document.createElement("button");
+        bDone.className = "pill-action sm";
+        bDone.textContent = "Done";
+        bDone.onclick = async () => { await apiPost("/suggestion-done", { id: s.id }); pollBackend(); };
+        acts.append(bRun, bDone);
+        card.appendChild(acts);
+        sEl.appendChild(card);
+      }
+    }
+
+    const cEl = document.getElementById("hub-comp-list");
+    cEl.innerHTML = "";
+    for (const c of comps) {
+      const card = document.createElement("div");
+      card.className = "hub-card";
+      card.innerHTML = `<div class="hub-card-info"><div class="hub-card-title">${c.name}</div><div class="hub-card-body">${c.desc || c.toolkit}</div></div>`;
+      const btn = document.createElement("button");
+      btn.className = `pill-action sm ${c.connected ? "green" : "cyan"}`;
+      btn.textContent = c.connected ? "Connected" : "Connect";
+      if (!c.connected) {
+        btn.onclick = async () => {
+          btn.textContent = "Opening...";
+          await apiPost("/composio-connect", { toolkit: c.toolkit });
+          setTimeout(() => (btn.textContent = "Connect"), 2500);
+        };
+      }
+      card.appendChild(btn);
+      cEl.appendChild(card);
+    }
+  }
+
+  function renderShelf() {
+    const empty = document.getElementById("shelf-empty");
+    const chips = document.getElementById("shelf-chips");
+    empty.classList.toggle("hidden", parkedFiles.length > 0);
+    chips.innerHTML = "";
+    parkedFiles.forEach((fp, idx) => {
+      const name = fp.split(/[\\/]/).pop() || fp;
+      const chip = document.createElement("div");
+      chip.className = "file-chip";
+      const sp = document.createElement("span");
+      sp.className = "file-chip-name ellipsis";
+      sp.textContent = name;
+      sp.title = "Click to open file";
+      sp.onclick = () => apiPost("/open-file", { path: fp });
+      const btns = document.createElement("div");
+      btns.className = "file-chip-btns";
+      const bAi = document.createElement("button");
+      bAi.className = "pill-action cyan sm";
+      bAi.textContent = "Ask AI";
+      bAi.onclick = () => sendChatMessage(`Analyze this file (${name}) concisely, Sir.`, false, fp);
+      const bDel = document.createElement("button");
+      bDel.className = "mini-round-btn danger";
+      bDel.innerHTML = ICONS.close;
+      bDel.onclick = () => { parkedFiles.splice(idx, 1); renderShelf(); };
+      btns.append(bAi, bDel);
+      chip.append(sp, btns);
+      chips.appendChild(chip);
+    });
+  }
+
+  // ================= WEBCAM MIRROR =================
+  async function startMirrorCamera() {
+    if (mirrorStream) return;
+    const stEl = document.getElementById("mirror-status");
+    const vid = document.getElementById("mirror-video");
+    stEl.textContent = "Starting camera...";
+    stEl.classList.remove("hidden");
+    try {
+      mirrorStream = await navigator.mediaDevices.getUserMedia({ video: { width: 480, height: 480, facingMode: "user" }, audio: false });
+      vid.srcObject = mirrorStream;
+      stEl.classList.add("hidden");
+    } catch (e) {
+      stEl.textContent = "Camera unavailable or permission denied.";
+    }
+  }
+
+  function stopMirrorCamera() {
+    if (mirrorStream) {
+      mirrorStream.getTracks().forEach((t) => t.stop());
+      mirrorStream = null;
+      document.getElementById("mirror-video").srcObject = null;
+    }
+  }
+
+  // ================= CHIME LOOP =================
+  function startChimeLoop() {
+    stopChimeLoop();
+    ipc({ cmd: "play_wav", name: "ios_timer_chime.wav" });
+    chimeTimer = setInterval(() => {
+      if (state === "timer_done") ipc({ cmd: "play_wav", name: "ios_timer_chime.wav" });
+      else stopChimeLoop();
+    }, 3200);
+  }
+  function stopChimeLoop() {
+    if (chimeTimer) { clearInterval(chimeTimer); chimeTimer = null; }
+  }
+
+  // ================= CHAT ENGINE =================
+  function appendChatBubble(role, text) {
+    const box = document.getElementById("chat-messages");
+    const div = document.createElement("div");
+    div.className = `msg ${role}`;
+    div.textContent = text;
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+    return div;
+  }
+
+  async function sendChatMessage(query, withScreen = false, filePath = "") {
+    const q = (query || "").trim();
+    if (!q || chatBusy) return;
+    chatBusy = true;
+    hasMessages = true;
+    setState("chat", 340);
+    appendChatBubble("user", withScreen ? `[Screen] ${q}` : q);
+    const thinking = appendChatBubble("assistant", "Thinking...");
+    document.getElementById("chat-send-btn").disabled = true;
+
+    const res = await apiPost("/chat", { query: q, with_screen: withScreen, file_path: filePath });
+    thinking.textContent = res.reply || "No response received, Sir.";
+    document.getElementById("chat-messages").scrollTop = 999999;
+    document.getElementById("chat-send-btn").disabled = false;
+    chatBusy = false;
+  }
+
+  // ================= RUST GLOBAL CALLBACKS (DRAG-DROP + COLOR PICKER) =================
+  window.__jarvisDragEnter = () => {
+    selectToolTab(0);
+    setState("tools", 320);
+    document.getElementById("shelf-drop-area").classList.add("drag-over");
+  };
+  window.__jarvisFilesDropped = (paths) => {
+    document.getElementById("shelf-drop-area").classList.remove("drag-over");
+    for (const p of paths || []) {
+      if (!parkedFiles.includes(p)) parkedFiles.unshift(p);
+    }
+    parkedFiles = parkedFiles.slice(0, 12);
+    renderShelf();
+    selectToolTab(0);
+    setState("tools", 320);
+  };
+  window.__jarvisColorPicked = async (hex) => {
+    colorHex = hex;
+    await apiPost("/clipboard-copy", { text: hex });
+    document.getElementById("color-swatch").style.background = hex;
+    document.getElementById("color-hex").textContent = `Copied ${hex}`;
+    colorUntil = Date.now() + 2600;
+    setState("idle_color", 280);
+  };
+
+  // ================= EVENT BINDINGS =================
+  function selectToolTab(idx) {
+    activeToolTab = idx;
+    document.querySelectorAll("#tools-tabs .seg-btn").forEach((b) => b.classList.toggle("active", Number(b.dataset.tab) === idx));
+    for (let i = 0; i < 4; i++) {
+      document.getElementById(`tool-tab-${i}`).classList.toggle("hidden", i !== idx);
+    }
+    if (idx === 2 && state === "tools") startMirrorCamera();
+    else stopMirrorCamera();
+  }
+
+  function stepWheel(unit, dir) {
+    const maxV = unit === 0 ? 23 : 59;
+    wheelVals[unit] = (wheelVals[unit] + dir + (maxV + 1)) % (maxV + 1);
+    document.getElementById(`wh-${unit}`).textContent = String(wheelVals[unit]).padStart(2, "0");
+    ipc({ cmd: "play_wav", name: "ios_wheel_tick_v2.wav" });
+  }
+
+  function injectStaticIcons() {
+    document.querySelectorAll("[data-media='prev_track']").forEach((b) => (b.innerHTML = ICONS.prev));
+    document.querySelectorAll("[data-media='next_track']").forEach((b) => (b.innerHTML = ICONS.next));
+    document.querySelectorAll("[data-media='play_pause']").forEach((b) => (b.innerHTML = ICONS.pause));
+    document.getElementById("dash-lyrics-btn").innerHTML = ICONS.lyrics;
+    document.getElementById("cal-ev-icon").innerHTML = ICONS.cal;
+    document.getElementById("sys-hdr-icon").innerHTML = ICONS.system;
+    document.getElementById("cpu-icon").innerHTML = ICONS.cpu;
+    document.getElementById("ram-icon").innerHTML = ICONS.ram;
+    document.getElementById("disk-icon").innerHTML = ICONS.disk;
+    document.getElementById("btn-open-chat").innerHTML = ICONS.sparkles;
+    document.getElementById("btn-open-tools").innerHTML = ICONS.bento;
+    document.getElementById("btn-open-hub").innerHTML = ICONS.hub;
+    document.getElementById("btn-pin").innerHTML = ICONS.pin;
+    document.getElementById("call-phone-svg").innerHTML = ICONS.phone;
+    document.getElementById("bt-svg").innerHTML = ICONS.bt;
+    document.getElementById("batt-icon").innerHTML = ICONS.battery;
+    document.getElementById("clk-cancel-btn").innerHTML = ICONS.close;
+    document.getElementById("mc-cancel-btn").innerHTML = ICONS.close;
+    document.getElementById("btn-td-dismiss").innerHTML = ICONS.close;
+    document.getElementById("td-bell-svg").innerHTML = ICONS.bell;
+    document.getElementById("shelf-svg").innerHTML = ICONS.folder;
+    document.getElementById("ask-spark-svg").innerHTML = ICONS.sparkles;
+    document.querySelectorAll(".nav-icon-btn").forEach((b) => (b.innerHTML = ICONS.close));
+  }
+
+  function bindEvents() {
+    // Clicking any idle/hover pill expands into Dashboard
+    pillLayer.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;
+      setState("dashboard", 360);
+    });
+    // Middle-click play/pause, right-click next track on idle pill
+    pillLayer.addEventListener("auxclick", (e) => { if (e.button === 1) ipc({ cmd: "media", action: "play_pause" }); });
+    pillLayer.addEventListener("contextmenu", (e) => { e.preventDefault(); ipc({ cmd: "media", action: "next_track" }); });
+    // Mouse wheel volume on idle pill
+    pillLayer.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const nextVol = Math.max(0, Math.min(1, hw.vol + (e.deltaY < 0 ? 0.05 : -0.05)));
+      ipc({ cmd: "set_volume", val: nextVol });
+    }, { passive: false });
+
+    // Media transport buttons
+    document.querySelectorAll("[data-media]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        ipc({ cmd: "media", action: btn.dataset.media });
+      });
+    });
+
+    // Cancel timer buttons
+    document.getElementById("clk-cancel-btn").onclick = (e) => { e.stopPropagation(); apiPost("/timer-stop"); };
+    document.getElementById("mc-cancel-btn").onclick = (e) => { e.stopPropagation(); apiPost("/timer-stop"); };
+    document.getElementById("call-mute-btn").onclick = (e) => { e.stopPropagation(); ipc({ cmd: "toggle_mic_mute" }); };
+
+    // Dashboard cover click -> Lyrics, right-click -> Focus player
+    const covWrap = document.getElementById("dash-cover-wrap");
+    covWrap.onclick = () => setState("lyrics", 360);
+    covWrap.oncontextmenu = (e) => { e.preventDefault(); apiPost("/focus-player"); };
+    document.getElementById("dash-lyrics-btn").onclick = () => setState("lyrics", 360);
+
+    // Interactive Seek Bar
+    document.getElementById("dash-seek-bar").onclick = (e) => {
+      if (!be || !be.media || !be.media.dur_sec) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      apiPost("/seek", { seconds: ratio * be.media.dur_sec });
+    };
+
+    // Dashboard 4-Pill Quick Bar
+    document.getElementById("qp-timer").onclick = () => { selectToolTab(3); setState("tools", 360); };
+    document.getElementById("qp-mirror").onclick = () => { selectToolTab(2); setState("tools", 360); };
+    document.getElementById("qp-snip").onclick = () => sendChatMessage("Briefly describe what is on my screen right now, Sir.", true);
+    document.getElementById("qp-focus").onclick = () => {
+      if (be && be.clock && be.clock.active) apiPost("/timer-stop");
+      else apiPost("/timer-start", { seconds: 1500, label: "Focus Session" });
+    };
+
+    // Vertical Volume Slider (click/drag/wheel) + Audio Output Switcher
+    const volSlider = document.getElementById("vol-slider");
+    const setVolFromEvent = (e) => {
+      const rect = volSlider.getBoundingClientRect();
+      const val = Math.max(0, Math.min(1, 1 - (e.clientY - rect.top) / rect.height));
+      ipc({ cmd: "set_volume", val });
+    };
+    let draggingVol = false;
+    volSlider.onmousedown = (e) => { draggingVol = true; setVolFromEvent(e); };
+    window.addEventListener("mousemove", (e) => { if (draggingVol) setVolFromEvent(e); });
+    window.addEventListener("mouseup", () => { draggingVol = false; });
+    volSlider.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      ipc({ cmd: "set_volume", val: Math.max(0, Math.min(1, hw.vol + (e.deltaY < 0 ? 0.05 : -0.05))) });
+    }, { passive: false });
+
+    const spkBtn = document.getElementById("vol-spk-btn");
+    spkBtn.onclick = () => document.getElementById("audio-popover").classList.toggle("hidden");
+    spkBtn.oncontextmenu = (e) => { e.preventDefault(); ipc({ cmd: "toggle_mute" }); };
+
+    // Dashboard Rail
+    document.getElementById("btn-open-chat").onclick = () => setState("chat", 360);
+    document.getElementById("btn-open-tools").onclick = () => setState("tools", 360);
+    document.getElementById("btn-open-hub").onclick = () => setState("suggestions", 360);
+    document.getElementById("btn-pin").onclick = () => {
+      pinned = !pinned;
+      document.getElementById("btn-pin").classList.toggle("pinned", pinned);
+      ipc({ cmd: "bounds", w: targetW, h: targetH, expanded: EXPANDED.has(state), pinned });
+    };
+
+    // Shared Nav Buttons
+    document.querySelectorAll("[data-nav]").forEach((b) => {
+      b.onclick = () => setState(b.dataset.nav, 340);
+    });
+
+    // Utility Hub Tabs
+    document.querySelectorAll("#tools-tabs .seg-btn").forEach((b) => {
+      b.onclick = () => selectToolTab(Number(b.dataset.tab));
+    });
+    document.getElementById("btn-shelf-snip").onclick = () => sendChatMessage("Analyze what is on my screen right now, Sir.", true);
+
+    // Webcam Mirror Ring Light
+    document.getElementById("btn-mirror-light").onclick = () => {
+      mirrorLightOn = !mirrorLightOn;
+      document.getElementById("mirror-frame").classList.toggle("ring-light", mirrorLightOn);
+      document.getElementById("btn-mirror-light").textContent = `Ring Light: ${mirrorLightOn ? "On" : "Off"}`;
+    };
+
+    // iPhone 3-Dial Timer
+    document.querySelectorAll(".wheel-col").forEach((col) => {
+      const unit = Number(col.dataset.unit);
+      col.querySelectorAll(".w-step").forEach((btn) => {
+        btn.onclick = () => stepWheel(unit, Number(btn.dataset.dir));
+      });
+      col.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        stepWheel(unit, e.deltaY < 0 ? 1 : -1);
+      }, { passive: false });
+    });
+    document.querySelectorAll(".tp-chip").forEach((c) => {
+      c.onclick = () => {
+        const mins = Number(c.dataset.min);
+        wheelVals = [0, mins, 0];
+        document.getElementById("wh-0").textContent = "00";
+        document.getElementById("wh-1").textContent = String(mins).padStart(2, "0");
+        document.getElementById("wh-2").textContent = "00";
+        ipc({ cmd: "play_wav", name: "ios_wheel_tick_v2.wav" });
+      };
+    });
+    document.getElementById("btn-timer-start").onclick = () => {
+      const total = wheelVals[0] * 3600 + wheelVals[1] * 60 + wheelVals[2];
+      if (total > 0) {
+        apiPost("/timer-start", { seconds: total, label: "Notch Timer" });
+        setState("idle", 340);
+      }
+    };
+    document.getElementById("btn-timer-stop").onclick = () => {
+      apiPost("/timer-stop");
+      wheelVals = [0, 15, 0];
+      document.getElementById("wh-0").textContent = "00";
+      document.getElementById("wh-1").textContent = "15";
+      document.getElementById("wh-2").textContent = "00";
+    };
+
+    // Quick Tools & Auto-Saved Scratchpad
+    document.getElementById("qt-color").onclick = () => {
+      setState("idle", 220);
+      ipc({ cmd: "pick_color" });
+    };
+    document.getElementById("qt-voice").onclick = () => setState("voice", 360);
+    const pad = document.getElementById("scratchpad-input");
+    let savePadT = null;
+    pad.addEventListener("focus", () => ipc({ cmd: "focus_window" }));
+    pad.addEventListener("input", () => {
+      clearTimeout(savePadT);
+      savePadT = setTimeout(() => apiPost("/notes-save", { text: pad.value }), 450);
+    });
+    fetch(`${API}/notes`).then((r) => r.json()).then((d) => { if (d.text) pad.value = d.text; }).catch(() => {});
+
+    // Lyrics Offset
+    document.getElementById("lyr-minus").onclick = () => apiPost("/lyrics-offset", { delta: -0.5 }).then(pollBackend);
+    document.getElementById("lyr-plus").onclick = () => apiPost("/lyrics-offset", { delta: 0.5 }).then(pollBackend);
+
+    // Quick Chat
+    document.getElementById("btn-model-cycle").onclick = async () => {
+      const r = await apiPost("/model-cycle");
+      if (r.model_label) document.getElementById("chat-model-lbl").textContent = r.model_label;
+    };
+    document.getElementById("btn-chat-screen").onclick = () => {
+      chatWithScreen = !chatWithScreen;
+      const b = document.getElementById("btn-chat-screen");
+      b.textContent = `Screen: ${chatWithScreen ? "On" : "Off"}`;
+      b.classList.toggle("on", chatWithScreen);
+    };
+    document.getElementById("btn-chat-clear").onclick = () => {
+      hasMessages = false;
+      document.getElementById("chat-messages").innerHTML = `<div class="msg assistant">Conversation cleared, Sir.</div>`;
+      setState("chat", 300);
+    };
+    document.getElementById("chat-input").addEventListener("focus", () => ipc({ cmd: "focus_window" }));
+    document.getElementById("chat-form").onsubmit = (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("chat-input");
+      const val = inp.value.trim();
+      if (!val) return;
+      inp.value = "";
+      const ws = chatWithScreen;
+      if (chatWithScreen) {
+        chatWithScreen = false;
+        document.getElementById("btn-chat-screen").textContent = "Screen: Off";
+        document.getElementById("btn-chat-screen").classList.remove("on");
+      }
+      sendChatMessage(val, ws);
+    };
+
+    // Voice Orb
+    const toggleVoice = () => apiPost("/voice-toggle").then(pollBackend);
+    document.getElementById("btn-voice-toggle").onclick = toggleVoice;
+    document.getElementById("voice-orb").onclick = toggleVoice;
+
+    // Hub Tabs
+    document.querySelectorAll("#hub-tabs .seg-btn").forEach((b) => {
+      b.onclick = () => {
+        activeHubTab = Number(b.dataset.htab);
+        document.querySelectorAll("#hub-tabs .seg-btn").forEach((x) => x.classList.toggle("active", Number(x.dataset.htab) === activeHubTab));
+        document.getElementById("hub-sugg-list").classList.toggle("hidden", activeHubTab !== 0);
+        document.getElementById("hub-comp-list").classList.toggle("hidden", activeHubTab !== 1);
+      };
+    });
+
+    // Toast & Timer Done
+    document.getElementById("btn-toast-reply").onclick = () => setState("chat", 340);
+    document.getElementById("btn-toast-dismiss").onclick = () => setState("idle", 300);
+    document.getElementById("btn-td-more").onclick = () => {
+      stopChimeLoop();
+      apiPost("/timer-start", { seconds: 60, label: "Extra Minute" });
+      setState("idle", 340);
+    };
+    document.getElementById("btn-td-dismiss").onclick = () => {
+      stopChimeLoop();
+      apiPost("/timer-stop");
+      setState("idle", 340);
+    };
+  }
+
+  // ================= BOOT =================
+  injectStaticIcons();
+  bindEvents();
+  updateCalendarClock();
+  updateIslandSVG(curW, curH);
+  ipc({ cmd: "bounds", w: curW, h: curH, expanded: false, pinned: false });
+  pollBackend();
+  setInterval(pollBackend, 550);
+  setInterval(updateCalendarClock, 15000);
+  requestAnimationFrame(animLoop);
+})();
