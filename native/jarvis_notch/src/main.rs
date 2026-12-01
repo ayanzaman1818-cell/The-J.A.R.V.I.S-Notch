@@ -48,8 +48,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_OEM_2, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
-    SWP_NOACTIVATE, SWP_NOZORDER, WS_EX_NOACTIVATE,
+    GetCursorPos, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use wry::http::{header::CONTENT_TYPE, Response};
 use wry::{DragDropEvent, WebContext, WebViewBuilder};
@@ -264,9 +265,24 @@ fn main() {
                 &excl_peek as *const _ as *const _,
                 std::mem::size_of::<i32>() as u32,
             );
-            // Add WS_EX_NOACTIVATE so clicking Dashboard/Lyrics/Timer never steals focus or triggers WacOSShell's active-window frame!
+            // Strip tao's leftover WS_CAPTION/WS_THICKFRAME/WS_SYSMENU into a pure borderless WS_POPUP overlay
+            // so WacOSShell / Stage Manager never mistakes the notch for a normal app window!
+            SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP as u32) as isize);
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE as isize));
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_EXSTYLE,
+                ex | (WS_EX_TOOLWINDOW as isize) | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOPMOST as isize),
+            );
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
             clear_wacos_backdrop(hwnd);
         }
         h
