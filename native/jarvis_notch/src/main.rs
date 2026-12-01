@@ -39,10 +39,11 @@ use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMSBT_NONE, DWMWCP_DONOTROUND, DWMWA_BORDER_COLOR,
     DWMWA_COLOR_NONE, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_SYSTEMBACKDROP_TYPE,
-    DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE,
 };
 use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
 use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_OEM_2, VK_SPACE,
 };
@@ -131,6 +132,60 @@ fn key_down(vk: u16) -> bool {
     unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
 }
 
+/// Immediately clears any Acrylic/BlurBehind AccentPolicy or DWM backdrop/shadow injected by WacOSWindow.dll.
+fn clear_wacos_backdrop(hwnd: HWND) {
+    #[repr(C)]
+    struct AccentPolicy {
+        accent_state: u32,
+        accent_flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+    #[repr(C)]
+    struct WindowCompositionAttribData {
+        attrib: u32,
+        pv_data: *mut core::ffi::c_void,
+        cb_data: usize,
+    }
+    unsafe {
+        let no_backdrop = DWMSBT_NONE as u32;
+        let no_trans: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            &no_backdrop as *const _ as *const _,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+            &no_trans as *const _ as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+        // SetWindowCompositionAttribute(WCA_ACCENT_POLICY=19, ACCENT_DISABLED=0)
+        let u32_name: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+        let hmod = GetModuleHandleW(u32_name.as_ptr());
+        if !hmod.is_null() {
+            if let Some(proc_fn) = GetProcAddress(hmod, b"SetWindowCompositionAttribute\0".as_ptr()) {
+                let set_wca: extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32 =
+                    std::mem::transmute(proc_fn);
+                let mut policy = AccentPolicy {
+                    accent_state: 0, // ACCENT_DISABLED
+                    accent_flags: 0,
+                    gradient_color: 0,
+                    animation_id: 0,
+                };
+                let mut data = WindowCompositionAttribData {
+                    attrib: 19, // WCA_ACCENT_POLICY
+                    pv_data: &mut policy as *mut _ as *mut core::ffi::c_void,
+                    cb_data: std::mem::size_of::<AccentPolicy>(),
+                };
+                let _ = set_wca(hwnd, &mut data);
+            }
+        }
+    }
+}
+
 fn main() {
     unsafe { timeBeginPeriod(1) };
 
@@ -212,6 +267,7 @@ fn main() {
             // Add WS_EX_NOACTIVATE so clicking Dashboard/Lyrics/Timer never steals focus or triggers WacOSShell's active-window frame!
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE as isize));
+            clear_wacos_backdrop(hwnd);
         }
         h
     };
@@ -656,7 +712,7 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::ResizeWindow { w, h }) => {
-                // Single atomic SetWindowPos (zero 2-step resize/reposition flash, SWP_NOACTIVATE keeps WacOSShell quiet)
+                // Single atomic SetWindowPos + clear any WacOSWindow.dll AccentPolicy blur injected on resize
                 let nx = mon_x + (mon_w - w) * 0.5;
                 unsafe {
                     SetWindowPos(
@@ -669,6 +725,7 @@ fn main() {
                         SWP_NOACTIVATE | SWP_NOZORDER,
                     );
                 }
+                clear_wacos_backdrop(raw_hwnd as HWND);
             }
             Event::UserEvent(UserEvent::EvalJs(script)) => {
                 let _ = webview.evaluate_script(&script);
