@@ -584,16 +584,28 @@
     document.getElementById("call-dur").className = `pill-val ${callColor}`;
     document.getElementById("call-mute-btn").innerHTML = d.callMuted ? ICONS.micOff : ICONS.mic;
 
-    // Resolve Idle / Hover Micro-Pill State Machine when not expanded
+    // Resolve Idle / Hover Micro-Pill State Machine + Smart Chrome Tab-Bar Dodge
     if (!EXPANDED.has(state)) {
       const cx = CANVAS_W * 0.5;
       const dx = Math.abs(d.mx - cx);
-      const inCenter = dx <= Math.max(175, curW * 0.5 + 28);
-      if (inCenter && d.my <= 2) tuckedDodge = false;
-      else if (inCenter && d.my >= 3 && d.my <= 56 && !d.inside) tuckedDodge = true;
-      else if (!inCenter || d.my > 58) tuckedDodge = false;
+      const isHoverState = state === "hover" || state === "hover_music" || state === "hover_clock" || state === "hover_music_clock" || state === "hover_call";
+      const inCenter = dx <= Math.max(180, curW * 0.5 + 34);
 
-      const hovered = d.inside || d.topStrip;
+      // 1. Deliberately touching the very top 2px border of the screen -> untuck & summon hover!
+      if (inCenter && d.my <= 2) {
+        tuckedDodge = false;
+      } else if (isHoverState && d.inside) {
+        // Keep hovered pill open while cursor stays inside it to click controls
+        tuckedDodge = false;
+      } else if (inCenter && d.my >= 3 && d.my <= 58) {
+        // Approaching or hovering Chrome tabs / window title-bar below the notch -> smoothly tuck into the 3px border!
+        tuckedDodge = true;
+      } else {
+        // Cursor moved away from the top tab bar -> smoothly glide back out!
+        tuckedDodge = false;
+      }
+
+      const hovered = !tuckedDodge && ((inCenter && d.my <= 2) || (isHoverState && d.inside));
       const mActive = Boolean(be && be.media && be.media.playing);
       const clkActive = Boolean(be && be.clock && be.clock.active);
       const dlActive = Boolean(be && be.download && (be.download.active || be.download.completed));
@@ -601,7 +613,10 @@
       const privActive = Boolean(priv && (priv.mic || priv.cam));
 
       let desired = "idle";
-      if (nowMs < hudUntil) {
+      // Smart Chrome Tab-Bar Dodge ALWAYS takes priority so tabs underneath are never blocked!
+      if (tuckedDodge) {
+        desired = "tucked";
+      } else if (nowMs < hudUntil) {
         desired = "idle_hud";
         document.getElementById("hud-icon").innerHTML = hudKind === "bright" ? ICONS.sun : (hudMuted ? ICONS.muted : ICONS.speaker);
         document.getElementById("hud-fill").style.width = `${hudMuted && hudKind === "vol" ? 0 : hudPct}%`;
@@ -618,10 +633,9 @@
       else if (clkActive) desired = hovered ? "hover_clock" : "idle_clock";
       else if (mActive) desired = hovered ? "hover_music" : "idle_music";
       else if (hovered) desired = "hover";
-      else if (privActive && !tuckedDodge) desired = "idle_privacy";
-      else if (tuckedDodge) desired = "tucked";
+      else if (privActive) desired = "idle_privacy";
 
-      if (desired !== state) setState(desired, desired === "tucked" ? 300 : 280);
+      if (desired !== state) setState(desired, desired === "tucked" ? 360 : 460);
     }
   };
 

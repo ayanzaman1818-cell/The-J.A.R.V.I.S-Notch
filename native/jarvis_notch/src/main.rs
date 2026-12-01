@@ -495,9 +495,13 @@ fn main() {
             let b = bounds_bg.lock().map(|g| *g).unwrap_or_default();
             let cx = CANVAS_W * 0.5;
             let ear = if b.h > 30.0 { 18.0 } else { 10.0 };
-            let inside_notch = (mx - cx).abs() <= (b.w * 0.5 + ear) && my >= -2.0 && my <= (b.h + 8.0);
-            // Also accept cursor along the top 3px center trigger strip, or when dragging a file near top center
-            let top_strip_hover = (mx - cx).abs() <= (b.w * 0.5 + 34.0).max(150.0) && my <= 3.0 && my >= -2.0;
+            // When tucked (h <= 6px) for Chrome tab-bar dodge, ONLY top 2px accepts cursor so tabs below are 100% click-through!
+            let inside_notch = if b.h <= 6.0 && !b.expanded {
+                (mx - cx).abs() <= 140.0 && my >= -2.0 && my <= 2.0
+            } else {
+                (mx - cx).abs() <= (b.w * 0.5 + ear) && my >= -2.0 && my <= (b.h + 4.0)
+            };
+            let top_strip_hover = (mx - cx).abs() <= (b.w * 0.5 + 34.0).max(165.0) && my <= 2.0 && my >= -2.0;
             let dragging_near_top = lbtn && (mx - cx).abs() <= 210.0 && my >= 0.0 && my <= 68.0;
             let want_ignore = pick_bg.load(Ordering::Relaxed)
                 || !(inside_notch || top_strip_hover || dragging_near_top);
