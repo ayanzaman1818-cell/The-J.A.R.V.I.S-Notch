@@ -144,6 +144,7 @@
   const callBars = [0.12, 0.12, 0.12, 0.12, 0.12, 0.12];
   let smoothSpk = 0, avgSpk = 0, smoothMic = 0;
   let smBass = 0, smMid = 0, smTreble = 0, avgBass = 0, avgTreble = 0;
+  let gBass = 0, gMid = 0, gTreb = 0;
   let visPhase = 0, callPhase = 0, orbPhase = 0;
   let bassPhase = 0, midPhase = 0, trebPhase = 0;
   let lastReelKey = "", lastReelIdx = -99;
@@ -399,47 +400,49 @@
     const kickHit = Math.max(0, Math.min(0.65, (smBass - avgBass) * 2.4));
     const trebSpark = Math.max(0, Math.min(0.65, (smTreble - avgTreble) * 2.6));
 
-    // Animate 3-orb album mesh gradient driven by REAL Bass kicks, Vocals/Mids, and Treble shimmer!
+    // Ultra-velvet liquid envelopes exclusively for the background orbs (visualizer stays snappy!)
+    gBass += (Math.min(1, smBass + kickHit * 0.45) - gBass) * 0.055;
+    gMid += (smMid - gMid) * 0.05;
+    gTreb += (Math.min(1, smTreble + trebSpark * 0.4) - gTreb) * 0.065;
+
+    // Animate 3-orb album mesh gradient as a slow, dreamy liquid aurora flowing smoothly with Bass, Vocals & Treble
     if (ambientGroup.getAttribute("opacity") !== "0") {
       const isLyrics = state === "lyrics";
       const isDash = state === "dashboard";
-      const boost = isLyrics ? 1.35 : (isDash ? 1.0 : 0.75);
+      const boost = isLyrics ? 1.15 : (isDash ? 0.9 : 0.7);
 
-      // Each band drives its own orb's velocity, orbit & swell!
-      bassPhase += (0.006 + smBass * 0.022 + kickHit * 0.065) * boost;
-      midPhase += (0.008 + smMid * 0.026) * boost;
-      trebPhase += (0.012 + smTreble * 0.038 + trebSpark * 0.085) * boost;
+      // Slow, silky orbital drift (~5x gentler) that accelerates gracefully with the music
+      bassPhase += (0.0022 + gBass * 0.0055) * boost;
+      midPhase += (0.0026 + gMid * 0.0062) * boost;
+      trebPhase += (0.0034 + gTreb * 0.0075) * boost;
 
       const cx = CANVAS_W * 0.5;
-      const spreadX = isLyrics ? curW * 0.36 : (isDash ? curW * 0.28 : curW * 0.34);
+      const spreadX = isLyrics ? curW * 0.34 : (isDash ? curW * 0.25 : curW * 0.30);
       const baseY = curH * 0.52;
-      const spreadY = Math.max(14, curH * 0.32);
+      const spreadY = Math.max(12, curH * 0.26);
       const anchorX = isDash ? (cx - curW * 0.16) : cx;
 
-      // Orb 1 (Primary Album Color — BASS / KICKS): surges outward & glides on every bass drum hit
-      const bPulse = (smBass * 0.35 + kickHit * 0.65) * boost;
-      glow1.setAttribute("cx", (anchorX - spreadX * 0.48 + Math.cos(bassPhase) * spreadX * (0.48 + bPulse * 0.28)).toFixed(1));
-      glow1.setAttribute("cy", (baseY + Math.sin(bassPhase * 0.85) * spreadY * (0.8 + bPulse * 0.45)).toFixed(1));
-      glow1.setAttribute("rx", ((isLyrics ? 235 : Math.max(105, curW * 0.32)) * (1 + bPulse * 0.42)).toFixed(1));
-      glow1.setAttribute("ry", ((isLyrics ? 150 : Math.max(52, curH * 1.1)) * (1 + bPulse * 0.46)).toFixed(1));
+      // Orb 1 (Primary Album Color — Bass): slow hypnotic drift + warm swell on kicks
+      glow1.setAttribute("cx", (anchorX - spreadX * 0.45 + Math.cos(bassPhase) * spreadX * 0.48).toFixed(1));
+      glow1.setAttribute("cy", (baseY + Math.sin(bassPhase * 0.78) * spreadY * 0.85).toFixed(1));
+      glow1.setAttribute("rx", ((isLyrics ? 240 : Math.max(108, curW * 0.32)) * (1 + gBass * 0.28)).toFixed(1));
+      glow1.setAttribute("ry", ((isLyrics ? 155 : Math.max(54, curH * 1.12)) * (1 + gBass * 0.30)).toFixed(1));
 
-      // Orb 2 (Secondary Album Color — VOCALS / MIDS): lush breathing flow synced to the singer & melody
-      const mPulse = smMid * 0.55 * boost;
-      glow2.setAttribute("cx", (anchorX + spreadX * 0.32 + Math.sin(midPhase * 0.92 + 1.6) * spreadX * (0.55 + mPulse * 0.25)).toFixed(1));
-      glow2.setAttribute("cy", (baseY + Math.cos(midPhase * 1.05 + 0.7) * spreadY * (0.85 + mPulse * 0.35)).toFixed(1));
-      glow2.setAttribute("rx", ((isLyrics ? 245 : Math.max(110, curW * 0.34)) * (1 + mPulse * 0.34)).toFixed(1));
-      glow2.setAttribute("ry", ((isLyrics ? 158 : Math.max(54, curH * 1.15)) * (1 + mPulse * 0.38)).toFixed(1));
+      // Orb 2 (Secondary Album Color — Vocals/Mids): glides & breathes smoothly with the singer
+      glow2.setAttribute("cx", (anchorX + spreadX * 0.30 + Math.sin(midPhase * 0.85 + 1.6) * spreadX * 0.52).toFixed(1));
+      glow2.setAttribute("cy", (baseY + Math.cos(midPhase * 0.92 + 0.7) * spreadY * 0.85).toFixed(1));
+      glow2.setAttribute("rx", ((isLyrics ? 250 : Math.max(114, curW * 0.34)) * (1 + gMid * 0.24)).toFixed(1));
+      glow2.setAttribute("ry", ((isLyrics ? 162 : Math.max(56, curH * 1.15)) * (1 + gMid * 0.26)).toFixed(1));
 
-      // Orb 3 (Accent Album Color — TREBLE / HI-HATS / SHIMMER): quick airy shimmer on cymbals & high notes
-      const tPulse = (smTreble * 0.45 + trebSpark * 0.7) * boost;
-      glow3.setAttribute("cx", (cx + Math.cos(trebPhase * 1.15 + 3.2) * spreadX * (0.68 + tPulse * 0.25)).toFixed(1));
-      glow3.setAttribute("cy", (baseY + Math.sin(trebPhase * 1.25 + 2.1) * spreadY * (0.75 + tPulse * 0.5)).toFixed(1));
-      glow3.setAttribute("rx", ((isLyrics ? 205 : Math.max(90, curW * 0.26)) * (1 + tPulse * 0.48)).toFixed(1));
-      glow3.setAttribute("ry", ((isLyrics ? 132 : Math.max(46, curH * 1.0)) * (1 + tPulse * 0.48)).toFixed(1));
+      // Orb 3 (Accent Album Color — Treble/Air): gentle airy shimmer on cymbals & high notes
+      glow3.setAttribute("cx", (cx + Math.cos(trebPhase * 0.95 + 3.2) * spreadX * 0.62).toFixed(1));
+      glow3.setAttribute("cy", (baseY + Math.sin(trebPhase * 1.02 + 2.1) * spreadY * 0.78).toFixed(1));
+      glow3.setAttribute("rx", ((isLyrics ? 215 : Math.max(94, curW * 0.27)) * (1 + gTreb * 0.28)).toFixed(1));
+      glow3.setAttribute("ry", ((isLyrics ? 138 : Math.max(48, curH * 1.02)) * (1 + gTreb * 0.28)).toFixed(1));
 
-      // Subtle live brightness surge on kicks & treble shimmer
+      // Silky luminosity breathe with overall song energy
       const baseOp = isLyrics ? 0.54 : (isDash ? 0.36 : 0.24);
-      const dynOp = Math.min(0.86, baseOp + kickHit * 0.22 + smMid * 0.12 + trebSpark * 0.14);
+      const dynOp = Math.min(0.80, baseOp + gBass * 0.12 + gMid * 0.08 + gTreb * 0.07);
       ambientGroup.setAttribute("opacity", dynOp.toFixed(3));
     }
 
