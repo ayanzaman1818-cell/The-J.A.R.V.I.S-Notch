@@ -150,6 +150,7 @@ fn main() {
         .with_inner_size(LogicalSize::new(CANVAS_W, CANVAS_H))
         .with_position(LogicalPosition::new(win_x, win_y))
         .with_decorations(false)
+        .with_undecorated_shadow(false)
         .with_transparent(true)
         .with_always_on_top(true)
         .with_resizable(false)
@@ -181,6 +182,7 @@ fn main() {
 
     let webview = WebViewBuilder::with_web_context(&mut web_context)
         .with_transparent(true)
+        .with_background_color((0, 0, 0, 0))
         .with_devtools(false)
         .with_custom_protocol("jarvis".into(), move |_id, request| {
             let path = request.uri().path();
