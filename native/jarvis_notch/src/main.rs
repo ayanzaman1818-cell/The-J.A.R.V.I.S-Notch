@@ -37,11 +37,11 @@ use tao::platform::windows::WindowBuilderExtWindows;
 use tao::window::WindowBuilder;
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMSBT_NONE, DWMWCP_DONOTROUND, DWMWA_BORDER_COLOR,
-    DWMWA_COLOR_NONE, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_NCRENDERING_POLICY,
-    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DwmSetWindowAttribute, DWMSBT_NONE, DWMWCP_DONOTROUND, DWMWA_BORDER_COLOR,
+    DWMWA_COLOR_NONE, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_SYSTEMBACKDROP_TYPE,
+    DWMWA_WINDOW_CORNER_PREFERENCE,
 };
-use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, GetDC, GetPixel, ReleaseDC, SetWindowRgn};
 use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_OEM_2, VK_SPACE,
@@ -164,24 +164,17 @@ fn main() {
         .build(&event_loop)
         .expect("Failed to create JARVIS Notch window");
 
-    // Extract raw HWND for fullscreen-exclude check & opt out of DWM/Wacos backdrop, shadows, and borders
+    // Extract raw HWND for fullscreen-exclude check & opt out of DWM/Wacos backdrop/borders
     #[cfg(windows)]
     let raw_hwnd: isize = {
         use tao::platform::windows::WindowExtWindows;
         let h = window.hwnd();
         unsafe {
             let hwnd = h as HWND;
-            let nc_disabled = DWMNCRP_DISABLED as u32;
             let no_round = DWMWCP_DONOTROUND as u32;
             let no_border = DWMWA_COLOR_NONE;
             let no_backdrop = DWMSBT_NONE as u32;
             let excl_peek: i32 = 1;
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_NCRENDERING_POLICY as u32,
-                &nc_disabled as *const _ as *const _,
-                std::mem::size_of::<u32>() as u32,
-            );
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE as u32,
@@ -206,6 +199,16 @@ fn main() {
                 &excl_peek as *const _ as *const _,
                 std::mem::size_of::<i32>() as u32,
             );
+            // Initial tight Win32 hardware clip region so Wacos/DWM can never tint the empty 920x540 canvas!
+            let rgn = CreateRectRgn(
+                ((CANVAS_W * 0.5 - 64.0) * scale_factor).round() as i32,
+                0,
+                ((CANVAS_W * 0.5 + 64.0) * scale_factor).round() as i32,
+                (14.0 * scale_factor).round() as i32,
+            );
+            if !rgn.is_null() {
+                SetWindowRgn(hwnd, rgn, 1);
+            }
         }
         h
     };
@@ -274,6 +277,17 @@ fn main() {
                             b.h = h;
                             b.expanded = expanded;
                             b.pinned = pinned;
+                        }
+                        // Tighten Win32 SetWindowRgn to active notch bounds so Wacos/DWM never tints empty canvas!
+                        unsafe {
+                            let ear = if h > 30.0 { 22.0 } else { 14.0 };
+                            let x0 = ((CANVAS_W * 0.5 - w * 0.5 - ear).max(0.0) * scale_factor).floor() as i32;
+                            let x1 = ((CANVAS_W * 0.5 + w * 0.5 + ear).min(CANVAS_W) * scale_factor).ceil() as i32;
+                            let y1 = (((h + 6.0).min(CANVAS_H)) * scale_factor).ceil() as i32;
+                            let rgn = CreateRectRgn(x0, 0, x1, y1.max(4));
+                            if !rgn.is_null() {
+                                SetWindowRgn(raw_hwnd as HWND, rgn, 1);
+                            }
                         }
                     }
                     IpcMsg::Media { action } => {
