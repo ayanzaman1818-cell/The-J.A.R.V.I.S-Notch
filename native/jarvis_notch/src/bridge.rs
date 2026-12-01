@@ -228,7 +228,8 @@ fn http_get_bytes(path: &str, timeout_ms: u64) -> Option<Vec<u8>> {
     let _ = stream.read_to_end(&mut raw);
     let sep = b"\r\n\r\n";
     let pos = raw.windows(4).position(|w| w == sep)?;
-    if !raw[..pos].starts_with(b"HTTP/1.1 200") {
+    let hdr = &raw[..pos];
+    if !(hdr.starts_with(b"HTTP/1.1 200") || hdr.starts_with(b"HTTP/1.0 200")) {
         return None;
     }
     Some(raw[pos + 4..].to_vec())

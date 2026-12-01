@@ -1000,7 +1000,7 @@ impl NotchApp {
             self.add_hit(left + 18.0, 20.0, 84.0, 84.0, "open_lyrics");
 
             let mx = left + 112.0;
-            let mw = 122.0;
+            let mw = 116.0;
             let full_t = self.cached_bridge.media.track.clone();
             let (artist_s, song_s) = if let Some((a, b)) = full_t.split_once(" - ") {
                 (a.trim().to_string(), b.trim().to_string())
