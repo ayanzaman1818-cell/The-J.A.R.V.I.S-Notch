@@ -46,7 +46,10 @@ use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_OEM_2, VK_SPACE,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
+    SWP_NOACTIVATE, SWP_NOZORDER, WS_EX_NOACTIVATE,
+};
 use wry::http::{header::CONTENT_TYPE, Response};
 use wry::{DragDropEvent, WebContext, WebViewBuilder};
 
@@ -206,6 +209,9 @@ fn main() {
                 &excl_peek as *const _ as *const _,
                 std::mem::size_of::<i32>() as u32,
             );
+            // Add WS_EX_NOACTIVATE so clicking Dashboard/Lyrics/Timer never steals focus or triggers WacOSShell's active-window frame!
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE as isize));
         }
         h
     };
@@ -650,9 +656,19 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::ResizeWindow { w, h }) => {
+                // Single atomic SetWindowPos (zero 2-step resize/reposition flash, SWP_NOACTIVATE keeps WacOSShell quiet)
                 let nx = mon_x + (mon_w - w) * 0.5;
-                window.set_inner_size(LogicalSize::new(w, h));
-                window.set_outer_position(LogicalPosition::new(nx, win_y));
+                unsafe {
+                    SetWindowPos(
+                        raw_hwnd as HWND,
+                        null_mut(),
+                        (nx * scale_factor).round() as i32,
+                        (win_y * scale_factor).round() as i32,
+                        (w * scale_factor).round() as i32,
+                        (h * scale_factor).round() as i32,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
+                }
             }
             Event::UserEvent(UserEvent::EvalJs(script)) => {
                 let _ = webview.evaluate_script(&script);
