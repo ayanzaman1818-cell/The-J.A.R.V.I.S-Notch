@@ -146,6 +146,8 @@
   let smoothSpk = 0, avgSpk = 0, smoothMic = 0;
   let smBass = 0, smMid = 0, smTreble = 0, avgBass = 0, avgTreble = 0;
   let gBass = 0, gMid = 0, gTreb = 0;
+  let curPal = [[56, 189, 248], [168, 85, 247], [52, 211, 153]];
+  let tgtPal = [[56, 189, 248], [168, 85, 247], [52, 211, 153]];
   let visPhase = 0, callPhase = 0, orbPhase = 0;
   let bassPhase = 0, midPhase = 0, trebPhase = 0;
   let lastReelKey = "", lastReelIdx = -99;
@@ -290,23 +292,13 @@
       }
     }
 
-    // Smooth living interior album gradient opacity & colors (Idle/Hover Music, DashboardMusic, and especially Lyrics!)
+    // Smooth living interior album gradient visibility (colors auto-crossfade at 60fps in animLoop!)
     const isMusicPill = state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock";
     const isDashMusic = state === "dashboard" && resolveSizeKey("dashboard") === "dashboard_music";
     const isLyrics = state === "lyrics";
     const hasMusic = Boolean(be && be.media && (be.media.playing || be.media.paused_grace));
-    if (hasMusic && (isLyrics || isDashMusic || isMusicPill) && be.media.palette && be.media.palette.length >= 3) {
-      const [c0, c1, c2] = be.media.palette;
-      const col0 = `rgb(${c0[0]},${c0[1]},${c0[2]})`;
-      const col1 = `rgb(${c1[0]},${c1[1]},${c1[2]})`;
-      const col2 = `rgb(${c2[0]},${c2[1]},${c2[2]})`;
-      document.getElementById("ag1-s0").setAttribute("stop-color", col0);
-      document.getElementById("ag1-s1").setAttribute("stop-color", col0);
-      document.getElementById("ag2-s0").setAttribute("stop-color", col1);
-      document.getElementById("ag2-s1").setAttribute("stop-color", col1);
-      document.getElementById("ag3-s0").setAttribute("stop-color", col2);
-      document.getElementById("ag3-s1").setAttribute("stop-color", col2);
-      ambientGroup.setAttribute("opacity", isLyrics ? "0.62" : (isDashMusic ? "0.42" : "0.26"));
+    if (hasMusic && (isLyrics || isDashMusic || isMusicPill)) {
+      ambientGroup.setAttribute("opacity", isLyrics ? "0.58" : (isDashMusic ? "0.38" : "0.26"));
     } else {
       ambientGroup.setAttribute("opacity", "0");
     }
@@ -406,6 +398,32 @@
     gMid += (smMid - gMid) * 0.05;
     gTreb += (Math.min(1, smTreble + trebSpark * 0.4) - gTreb) * 0.065;
 
+    // Smooth 60fps RGB color crossfade whenever a new song's album palette arrives (zero touch needed!)
+    if (be && be.media && be.media.palette && be.media.palette.length >= 3) {
+      tgtPal = be.media.palette;
+    }
+    let palMoved = false;
+    for (let i = 0; i < 3; i++) {
+      for (let c = 0; c < 3; c++) {
+        const diff = tgtPal[i][c] - curPal[i][c];
+        if (Math.abs(diff) > 0.15) {
+          curPal[i][c] += diff * 0.045;
+          palMoved = true;
+        }
+      }
+    }
+    if (palMoved || ambientGroup.getAttribute("opacity") !== "0") {
+      const c0 = `rgb(${Math.round(curPal[0][0])},${Math.round(curPal[0][1])},${Math.round(curPal[0][2])})`;
+      const c1 = `rgb(${Math.round(curPal[1][0])},${Math.round(curPal[1][1])},${Math.round(curPal[1][2])})`;
+      const c2 = `rgb(${Math.round(curPal[2][0])},${Math.round(curPal[2][1])},${Math.round(curPal[2][2])})`;
+      document.getElementById("ag1-s0").setAttribute("stop-color", c0);
+      document.getElementById("ag1-s1").setAttribute("stop-color", c0);
+      document.getElementById("ag2-s0").setAttribute("stop-color", c1);
+      document.getElementById("ag2-s1").setAttribute("stop-color", c1);
+      document.getElementById("ag3-s0").setAttribute("stop-color", c2);
+      document.getElementById("ag3-s1").setAttribute("stop-color", c2);
+    }
+
     // Animate 3-orb album mesh gradient as a slow, dreamy liquid aurora flowing smoothly with Bass, Vocals & Treble
     if (ambientGroup.getAttribute("opacity") !== "0") {
       const isLyrics = state === "lyrics";
@@ -465,10 +483,10 @@
       visBars[i] += (target - visBars[i]) * (target > visBars[i] ? 0.46 : 0.15);
     }
     if (state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock") {
-      const pal = (be && be.media && be.media.palette && be.media.palette.length >= 3)
-        ? be.media.palette
-        : [[56, 189, 248], [168, 85, 247], [52, 211, 153]];
-      draw6Bars("music-vis", visBars, [pal[0], pal[0], pal[1], pal[1], pal[2], pal[2]]);
+      const p0 = [Math.round(curPal[0][0]), Math.round(curPal[0][1]), Math.round(curPal[0][2])];
+      const p1 = [Math.round(curPal[1][0]), Math.round(curPal[1][1]), Math.round(curPal[1][2])];
+      const p2 = [Math.round(curPal[2][0]), Math.round(curPal[2][1]), Math.round(curPal[2][2])];
+      draw6Bars("music-vis", visBars, [p0, p0, p1, p1, p2, p2]);
     }
 
     if (hw.callActive) {
