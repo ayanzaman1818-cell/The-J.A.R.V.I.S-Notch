@@ -130,11 +130,14 @@
   let chimeTimer = null;
   let tuckedDodge = false;
 
-  // 60fps Audio Visualizer smoothing arrays & living album gradient phase
+  // 60fps Audio Visualizer smoothing arrays, living album gradient & Apple Music karaoke state
   const visBars = [0.16, 0.22, 0.26, 0.23, 0.19, 0.15];
   const callBars = [0.12, 0.12, 0.12, 0.12, 0.12, 0.12];
   let smoothSpk = 0, avgSpk = 0, smoothMic = 0;
   let visPhase = 0, callPhase = 0, orbPhase = 0, gradPhase = 0;
+  let lastLyrLine = "", prevLyrLine = "";
+  let lyrWords = [];
+  let lyrProgBase = 0, lyrProgRate = 0.22, lyrProgTs = performance.now();
 
   // DOM refs
   const bgPath = document.getElementById("island-bg-path");
@@ -433,12 +436,40 @@
       }
     }
 
-    // Live karaoke vocal-energy glow
-    if (state === "lyrics") {
-      const lyrEl = document.getElementById("lyr-active");
-      const glowPx = Math.round(8 + smoothSpk * 20);
+    // 60fps Apple Music Karaoke word-by-word lift, vocal float & settling
+    if (state === "lyrics" && lyrWords.length > 0) {
+      const mPlaying = Boolean(be && be.media && be.media.playing);
+      const dtSec = Math.min(0.85, (now - lyrProgTs) / 1000);
+      const liveProg = Math.max(0, Math.min(1.04, lyrProgBase + (mPlaying ? dtSec * lyrProgRate : 0)));
+      const n = lyrWords.length;
       const pal0 = (be && be.media && be.media.palette && be.media.palette[0]) || [56, 189, 248];
-      lyrEl.style.textShadow = `0 0 ${glowPx}px rgba(${pal0[0]},${pal0[1]},${pal0[2]},${(0.40 + smoothSpk * 0.52).toFixed(2)})`;
+      const liftPx = -(3.8 + smoothSpk * 3.8 + beatPunch * 2.5);
+      const glowPx = Math.round(9 + smoothSpk * 18);
+      const glowCss = `0 0 ${glowPx}px rgba(${pal0[0]},${pal0[1]},${pal0[2]},${(0.45 + smoothSpk * 0.5).toFixed(2)})`;
+
+      // Smoothly lift the currently-sung word (and slightly float neighbors) as singer starts & finishes each word
+      const curPos = liveProg * n;
+      for (let i = 0; i < n; i++) {
+        const span = lyrWords[i];
+        const dist = curPos - (i + 0.5);
+        if (dist >= -0.65 && dist <= 0.72) {
+          // Singer is right on this word -> smooth bell curve lift up and settle down!
+          const bell = Math.cos(Math.min(1, Math.abs(dist) / 0.72) * Math.PI * 0.5);
+          span.className = "k-word singing";
+          span.style.setProperty("--word-lift", `${(liftPx * (0.45 + 0.55 * bell)).toFixed(2)}px`);
+          span.style.setProperty("--word-glow", glowCss);
+        } else if (dist > 0.72) {
+          // Already sung -> settled calmly back down
+          span.className = "k-word sung";
+          span.style.removeProperty("--word-lift");
+          span.style.removeProperty("--word-glow");
+        } else {
+          // Upcoming -> waiting softly below baseline
+          span.className = "k-word";
+          span.style.removeProperty("--word-lift");
+          span.style.removeProperty("--word-glow");
+        }
+      }
     }
 
     drawVoiceOrb();
@@ -689,10 +720,62 @@
     }
     document.getElementById("cal-ev-text").textContent = be.event_label || "No urgent events today";
 
-    // Lyrics
+    // Synced Karaoke Lyrics with smooth upward line slide & word-level spans
     document.getElementById("lyr-title").textContent = lyr.header || "Live Synced Lyrics";
-    document.getElementById("lyr-active").textContent = lyr.active_line || (m.playing ? "Searching synced lyrics..." : "Play a track to see live lyrics");
-    document.getElementById("lyr-next").textContent = lyr.next_line || "";
+    const activeLine = (lyr.active_line || "").trim();
+    const displayLine = activeLine || (m.playing ? "Searching synced lyrics..." : "Play a track to see live lyrics");
+    const lyrActiveEl = document.getElementById("lyr-active");
+    const lyrPrevEl = document.getElementById("lyr-prev");
+    const lyrNextEl = document.getElementById("lyr-next");
+
+    if (displayLine !== lastLyrLine) {
+      if (lastLyrLine && lastLyrLine !== "Searching synced lyrics..." && lastLyrLine !== "Play a track to see live lyrics") {
+        prevLyrLine = lastLyrLine;
+      } else if (!activeLine) {
+        prevLyrLine = "";
+      }
+      lastLyrLine = displayLine;
+      lyrPrevEl.textContent = prevLyrLine;
+
+      // Rebuild per-word spans for real Apple Music word-by-word rise & fall
+      lyrActiveEl.innerHTML = "";
+      lyrWords = [];
+      if (activeLine) {
+        for (const w of activeLine.split(/\s+/)) {
+          const sp = document.createElement("span");
+          sp.className = "k-word";
+          sp.textContent = w;
+          lyrActiveEl.appendChild(sp);
+          lyrWords.push(sp);
+        }
+        // Estimate line sweep rate from word count (~2.4 words/sec) and sync to backend progress
+        lyrProgRate = Math.max(0.14, Math.min(0.45, 2.3 / Math.max(2, lyrWords.length)));
+      } else {
+        lyrActiveEl.textContent = displayLine;
+      }
+
+      // Trigger smooth upward glide animation on line change
+      lyrActiveEl.classList.remove("line-enter");
+      lyrNextEl.classList.remove("line-enter");
+      void lyrActiveEl.offsetWidth;
+      lyrActiveEl.classList.add("line-enter");
+      lyrNextEl.classList.add("line-enter");
+    }
+
+    // Update 60fps progress anchor smoothly from backend synced timestamp
+    const srvProg = Number(lyr.progress || 0);
+    if (activeLine) {
+      const nowP = performance.now();
+      const dt = Math.max(0.05, (nowP - lyrProgTs) / 1000);
+      if (srvProg > lyrProgBase + 0.01 && srvProg < 0.99 && dt < 2.0) {
+        const estRate = (srvProg - lyrProgBase) / dt;
+        if (estRate > 0.05 && estRate < 0.9) lyrProgRate = lyrProgRate * 0.6 + estRate * 0.4;
+      }
+      lyrProgBase = srvProg;
+      lyrProgTs = nowP;
+    }
+
+    lyrNextEl.textContent = lyr.next_line || "";
     document.getElementById("lyr-off-val").textContent = `${lyr.offset_sec >= 0 ? "+" : ""}${Number(lyr.offset_sec || 0).toFixed(1)}s`;
 
     // Model Switcher Label
