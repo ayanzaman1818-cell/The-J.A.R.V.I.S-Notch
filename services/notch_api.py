@@ -72,6 +72,7 @@ class _RustNotchRuntime:
         from services.notch_extras import (
             BrightnessTracker,
             DownloadsWatcher,
+            NetworkTracker,
             PrivacyIndicatorTracker,
             SyncedLyricsTracker,
             WeatherTracker,
@@ -82,6 +83,7 @@ class _RustNotchRuntime:
         self._clock = WindowsClockTracker()
         self._privacy = PrivacyIndicatorTracker()
         self._downloads = DownloadsWatcher()
+        self._network = NetworkTracker()
         self._brightness = BrightnessTracker()
         self._weather = WeatherTracker(getattr(config, "LOCATION", "Dhaka"))
         self._lyrics = SyncedLyricsTracker()
@@ -815,6 +817,16 @@ class _RustNotchRuntime:
         from services.notch_extras import get_cached_audio_output_devices
 
         audio_devs = get_cached_audio_output_devices() or []
+        net_info = self._network.poll()
+        try:
+            raw_tasks = db.list_tasks(done=False, user_id=self.owner_id) or []
+            pending_tasks = [
+                {"id": int(t.get("id", 0)), "title": str(t.get("title") or "")[:60]}
+                for t in raw_tasks[:4]
+                if t.get("title")
+            ]
+        except Exception:
+            pending_tasks = []
 
         return {
             "media": {
@@ -866,6 +878,12 @@ class _RustNotchRuntime:
                 "status": str(lyr_status or "idle"),
             },
             "audio_devices": audio_devs,
+            "tasks": pending_tasks,
+            "network": {
+                "online": bool(net_info.get("online", True)),
+                "down": str(net_info.get("down_label") or "0 B/s"),
+                "up": str(net_info.get("up_label") or "0 B/s"),
+            },
             "clipboard": self._clipboard_items,
             "suggestions": self.fetch_live_suggestions(),
             "composio": self.fetch_composio_hub_cards(),
@@ -1171,6 +1189,36 @@ class _RustNotchRuntime:
                 elif self.path == "/voice-toggle":
                     res = runtime.toggle_voice_recording()
                     self._send_json(200, res)
+                elif self.path == "/task-done":
+                    tid = int(data.get("id", 0) or 0)
+                    ok = False
+                    if tid > 0:
+                        try:
+                            ok = bool(db.complete_task(tid, user_id=runtime.owner_id))
+                            runtime._event_ts = 0.0
+                        except Exception:
+                            ok = False
+                    self._send_json(200, {"ok": ok})
+                elif self.path == "/task-add":
+                    title = str(data.get("title") or "").strip()[:120]
+                    ok = False
+                    if title:
+                        try:
+                            db.add_task(title=title, user_id=runtime.owner_id)
+                            runtime._event_ts = 0.0
+                            ok = True
+                        except Exception:
+                            ok = False
+                    self._send_json(200, {"ok": ok})
+                elif self.path == "/pc-lock":
+                    if os.name == "nt":
+                        try:
+                            import ctypes
+
+                            ctypes.WinDLL("user32", use_last_error=True).LockWorkStation()
+                        except Exception:
+                            pass
+                    self._send_json(200, {"ok": True})
                 else:
                     self._send_json(404, {"error": "not_found"})
 

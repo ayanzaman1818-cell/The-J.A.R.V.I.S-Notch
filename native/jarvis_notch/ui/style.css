@@ -30,6 +30,7 @@
   user-select: none;
   -webkit-font-smoothing: antialiased;
 }
+button:focus, button:focus-visible { outline: none; }
 
 html, body {
   width: 920px;
@@ -461,41 +462,215 @@ html, body {
 }
 .ev-svg { display: inline-flex; width: 13px; height: 13px; flex-shrink: 0; }
 
-/* Dash System Monitor */
-.dash-sys {
+/* ================= macOS SMART STACK (RIGHT DASHBOARD SLOT) ================= */
+.smart-stack {
   flex: 1;
-  min-width: 148px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.sys-hdr {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  font-weight: 700;
-  color: #f1f5f9;
-}
-.sys-row {
+  min-width: 162px;
+  height: 112px;
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.sys-svg { display: inline-flex; width: 15px; height: 15px; align-items: center; justify-content: center; flex-shrink: 0; }
-.sys-name { width: 32px; font-size: 10.5px; font-weight: 700; color: #cbd5e1; }
-.sys-bar {
+.ss-viewport {
   flex: 1;
-  height: 5px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.11);
+  height: 112px;
+  overflow: hidden;
+  position: relative;
+  border-radius: 13px;
+}
+.ss-track {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+  transition: transform 440ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ss-card {
+  height: 112px;
+  flex-shrink: 0;
+  padding: 6px 8px 6px 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.ss-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f1f5f9;
+  margin-bottom: 4px;
+}
+.ss-hdr-l { display: flex; align-items: center; gap: 6px; }
+.ss-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+  font-variant-numeric: tabular-nums;
+}
+.ss-mini-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.ss-mini-btn:hover { background: rgba(255, 255, 255, 0.18); color: #fff; }
+.ss-add-form { margin-bottom: 4px; }
+.ss-add-form input {
+  width: 100%;
+  height: 24px;
+  border-radius: 7px;
+  border: none;
+  background: rgba(255, 255, 255, 0.09);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 10.5px;
+  padding: 0 8px;
+  outline: none;
+  user-select: text;
+}
+.ss-add-form input:focus { box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.5); }
+
+/* Smart Stack Card 0: Quick Tasks */
+.ss-task-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
   overflow: hidden;
 }
+.ss-task-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  padding: 3px 5px;
+  border-radius: 7px;
+  transition: background 140ms ease;
+}
+.ss-task-row:hover { background: rgba(255, 255, 255, 0.07); }
+.ss-chk {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.34);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+.ss-task-row:hover .ss-chk { border-color: #34d399; }
+.ss-task-row.done .ss-chk { background: #30d158; border-color: #30d158; }
+.ss-task-txt { font-size: 11px; font-weight: 500; color: #e2e8f0; flex: 1; }
+.ss-task-row.done .ss-task-txt { text-decoration: line-through; color: #64748b; }
+.ss-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 600;
+  flex: 1;
+}
+.ss-empty-sub { font-size: 9.5px; font-weight: 500; color: #64748b; }
+
+/* Smart Stack Card 1: macOS Control Center 2x2 Frosted Tiles */
+.cc-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.cc-tile {
+  border: none;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.075);
+  color: #e2e8f0;
+  font-family: inherit;
+  padding: 5px 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 150ms ease, transform 120ms ease;
+  min-width: 0;
+}
+.cc-tile:hover { background: rgba(255, 255, 255, 0.15); transform: translateY(-0.5px); }
+.cc-tile.active-red { background: rgba(255, 69, 58, 0.22); color: #ff6961; }
+.cc-tile.active-green { background: rgba(48, 209, 88, 0.18); color: #30d158; }
+.cc-ico { display: inline-flex; width: 14px; height: 14px; align-items: center; justify-content: center; flex-shrink: 0; }
+.cc-lbl { font-size: 10.5px; font-weight: 600; }
+
+/* Smart Stack Card 2: Live Network & Hardware */
+.ss-status-dot { width: 7px; height: 7px; border-radius: 50%; background: #64748b; }
+.ss-status-dot.online { background: #30d158; box-shadow: 0 0 8px rgba(48, 209, 88, 0.7); }
+.net-metrics { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.net-row { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 600; }
+.net-dir { font-size: 10.5px; font-weight: 700; }
+.net-val { font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: #f1f5f9; }
+.net-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #94a3b8;
+  padding-top: 3px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* Smart Stack Card 3: System Monitor */
+.sys-rows { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 8px; }
+.sys-row { display: flex; align-items: center; gap: 6px; }
+.sys-svg { display: inline-flex; width: 15px; height: 15px; align-items: center; justify-content: center; flex-shrink: 0; }
+.sys-name { width: 32px; font-size: 10.5px; font-weight: 700; color: #cbd5e1; }
+.sys-bar { flex: 1; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.11); overflow: hidden; }
 .sys-fill { height: 100%; width: 20%; border-radius: 3px; transition: width 260ms ease; }
 .sys-fill.cyan { background: #38bdf8; }
 .sys-fill.green { background: #34d399; }
 .sys-fill.amber { background: #fbbf24; }
 .sys-pct { width: 30px; text-align: right; font-size: 10.5px; font-weight: 700; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+
+/* Authentic macOS Vertical Smart Stack Pager Dots */
+.ss-dots {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 8px;
+  flex-shrink: 0;
+}
+.ss-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 3px;
+  border: none;
+  background: rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  padding: 0;
+  transition: height 280ms cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease;
+}
+.ss-dot:hover { background: rgba(255, 255, 255, 0.55); }
+.ss-dot.active {
+  height: 13px;
+  background: rgba(255, 255, 255, 0.90);
+}
 
 /* Dash Volume Column (iOS Control Center Capsule) + Audio Switcher Popover */
 .dash-vol-col {

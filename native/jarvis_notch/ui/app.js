@@ -72,6 +72,11 @@
     copy: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/></svg>`,
     check: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#30d158" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.4l3 3 6.6-6.8"/></svg>`,
     eyedropper: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.8 2.4a1.8 1.8 0 0 1 2.6 2.6l-1.5 1.5.7.7-1.1 1.1-.8-.8-4.8 4.8-2.6.8.8-2.6 4.8-4.8-.8-.8 1.1-1.1.7.7 1.5-1.5Z"/></svg>`,
+    tasks: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="12" rx="3"/><path d="M5.2 8.2l2 2 3.8-4.2"/></svg>`,
+    plus: `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>`,
+    sliders: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 5h11M2.5 11h11"/><circle cx="6" cy="5" r="1.6" fill="#07080b"/><circle cx="10.5" cy="11" r="1.6" fill="#07080b"/></svg>`,
+    lock: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="7" width="10" height="7" rx="2"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/></svg>`,
+    wifi: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.2 6.2a8.2 8.2 0 0 1 11.6 0M4.6 8.8a4.8 4.8 0 0 1 6.8 0M7 11.4a1.5 1.5 0 0 1 2 0"/></svg>`,
     hub: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="2.3"/><circle cx="3" cy="4" r="1.4"/><circle cx="13" cy="4" r="1.4"/><circle cx="8" cy="13.5" r="1.4"/><path d="M4.2 4.8L6.2 6.5M11.8 4.8L9.8 6.5M8 10.3v1.8"/></svg>`,
     pin: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6l-.8 4.2 2.3 2.3v1.2H3.5V9l2.3-2.3L5 2.5Z"/><path d="M8 10.2V14.5"/></svg>`,
     phone: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M3.6 2.2c.5-.3 1.2-.2 1.6.3l1.4 1.8c.3.5.3 1.1-.1 1.5l-.8.9c.7 1.3 1.8 2.4 3.1 3.1l.9-.8c.4-.4 1-.4 1.5-.1l1.8 1.4c.5.4.6 1.1.3 1.6-.6 1-1.7 1.6-2.9 1.4C6.5 12.6 3.4 9.5 2.7 5.6c-.2-1.2.4-2.3 1.4-2.9Z"/></svg>`,
@@ -116,6 +121,8 @@
   let chatBusy = false;
   let activeToolTab = 0;
   let activeHubTab = 0;
+  let smartStackIdx = Math.max(0, Math.min(3, Number(localStorage.getItem("jarvis_ss_idx") || 0)));
+  let lastSsWheel = 0;
   let wheelVals = [0, 15, 0];
   let parkedFiles = [];
   let mirrorStream = null;
@@ -566,6 +573,21 @@
     document.getElementById("disk-fill").style.width = `${d.disk}%`;
     document.getElementById("disk-val").textContent = `${d.disk}%`;
 
+    // Sync Smart Stack Control Center Mic tile & Battery footer live
+    const ccMic = document.getElementById("cc-mic");
+    const ccMicIco = document.getElementById("cc-mic-ico");
+    const ccMicLbl = document.getElementById("cc-mic-lbl");
+    if (ccMic && ccMicIco && ccMicLbl) {
+      ccMic.classList.toggle("active-red", Boolean(d.callMuted));
+      ccMic.classList.toggle("active-green", !d.callMuted && Boolean(d.callActive));
+      ccMicIco.innerHTML = d.callMuted ? ICONS.micOff : ICONS.mic;
+      ccMicLbl.textContent = d.callMuted ? "Muted" : "Mic On";
+    }
+    const battFoot = document.getElementById("ss-batt-foot");
+    if (battFoot) {
+      battFoot.textContent = d.battChg ? `Charging · ${d.battPct}%` : `Battery · ${d.battPct}%`;
+    }
+
     // Lock / Battery / Network / Bluetooth events
     if (d.lockEv) {
       lockTxt = `${d.lockEv[0]} ${d.lockEv[1] ? "ON" : "OFF"}`;
@@ -841,8 +863,21 @@
     if (be.model_label) document.getElementById("chat-model-lbl").textContent = be.model_label;
     renderModelDropdown(be.model_presets || [], be.model_id || "");
 
-    // Audio Output Devices
+    // Audio Output Devices + Smart Stack Audio label
     renderAudioDevices(be.audio_devices || []);
+    const defDev = (be.audio_devices || []).find((x) => x.is_default);
+    const ccAudLbl = document.getElementById("cc-audio-lbl");
+    if (ccAudLbl && defDev && defDev.name) {
+      ccAudLbl.textContent = defDev.name.split("(")[0].trim().slice(0, 12) || "Audio";
+    }
+
+    // Smart Stack Tasks & Live Network Speed
+    renderSmartTasks(be.tasks || []);
+    if (be.network) {
+      document.getElementById("ss-net-down").textContent = be.network.down || "0 B/s";
+      document.getElementById("ss-net-up").textContent = be.network.up || "0 B/s";
+      document.getElementById("ss-net-pill").classList.toggle("online", Boolean(be.network.online));
+    }
 
     // Clipboard History
     renderClipboard(be.clipboard || []);
@@ -901,6 +936,43 @@
       html += `<div class="${cls}"><span class="cal-dow">${isToday ? longD[i] : shortD[i]}</span><span class="cal-num">${dt.getDate()}</span></div>`;
     }
     strip.innerHTML = html;
+  }
+
+  // ================= macOS SMART STACK ENGINE =================
+  function setSmartStack(idx) {
+    smartStackIdx = ((idx % 4) + 4) % 4;
+    try { localStorage.setItem("jarvis_ss_idx", String(smartStackIdx)); } catch (_) {}
+    const track = document.getElementById("ss-track");
+    if (track) track.style.transform = `translateY(${-smartStackIdx * 112}px)`;
+    document.querySelectorAll("#ss-dots .ss-dot").forEach((d) => {
+      d.classList.toggle("active", Number(d.dataset.ss) === smartStackIdx);
+    });
+  }
+
+  let lastTasksSig = "";
+  function renderSmartTasks(tasks) {
+    const sig = JSON.stringify(tasks);
+    if (sig === lastTasksSig) return;
+    lastTasksSig = sig;
+    document.getElementById("ss-task-cnt").textContent = String(tasks.length);
+    const box = document.getElementById("ss-task-list");
+    box.innerHTML = "";
+    if (!tasks.length) {
+      box.innerHTML = `<div class="ss-empty"><span>All clear, Sir</span><span class="ss-empty-sub">Click + to add a task</span></div>`;
+      return;
+    }
+    for (const t of tasks.slice(0, 3)) {
+      const row = document.createElement("div");
+      row.className = "ss-task-row";
+      row.innerHTML = `<span class="ss-chk"></span><span class="ss-task-txt ellipsis">${escapeHtml(t.title)}</span>`;
+      row.onclick = async () => {
+        row.classList.add("done");
+        row.querySelector(".ss-chk").innerHTML = ICONS.check;
+        await apiPost("/task-done", { id: t.id });
+        setTimeout(() => { lastTasksSig = ""; pollBackend(); }, 280);
+      };
+      box.appendChild(row);
+    }
   }
 
   // ================= SUB-WIDGET RENDERERS =================
@@ -1369,14 +1441,54 @@
     spkBtn.oncontextmenu = (e) => { e.preventDefault(); ipc({ cmd: "toggle_mute" }); };
 
     // Dashboard Rail
-    document.getElementById("btn-open-chat").onclick = () => setState("chat", 360);
-    document.getElementById("btn-open-tools").onclick = () => setState("tools", 360);
-    document.getElementById("btn-open-hub").onclick = () => setState("suggestions", 360);
+    document.getElementById("btn-open-chat").onclick = () => setState("chat", 480);
+    document.getElementById("btn-open-tools").onclick = () => setState("tools", 480);
+    document.getElementById("btn-open-hub").onclick = () => setState("suggestions", 480);
     document.getElementById("btn-pin").onclick = () => {
       pinned = !pinned;
       document.getElementById("btn-pin").classList.toggle("pinned", pinned);
       ipc({ cmd: "bounds", w: targetW, h: targetH, expanded: EXPANDED.has(state), pinned });
     };
+
+    // macOS Smart Stack (smooth wheel swipe, pager dots, inline task add, Control Center tiles)
+    setSmartStack(smartStackIdx);
+    const ssEl = document.getElementById("smart-stack");
+    ssEl.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastSsWheel < 220) return;
+      lastSsWheel = now;
+      setSmartStack(smartStackIdx + (e.deltaY > 0 ? 1 : -1));
+    }, { passive: false });
+    document.querySelectorAll("#ss-dots .ss-dot").forEach((dot) => {
+      dot.onclick = () => setSmartStack(Number(dot.dataset.ss));
+    });
+    const taskForm = document.getElementById("ss-task-form");
+    const taskInp = document.getElementById("ss-task-input");
+    document.getElementById("ss-task-add-btn").onclick = () => {
+      const opening = taskForm.classList.contains("hidden");
+      taskForm.classList.toggle("hidden", !opening);
+      if (opening) {
+        ipc({ cmd: "focus_window" });
+        setTimeout(() => taskInp.focus(), 40);
+      }
+    };
+    taskInp.addEventListener("focus", () => ipc({ cmd: "focus_window" }));
+    taskForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const val = taskInp.value.trim();
+      taskInp.value = "";
+      taskForm.classList.add("hidden");
+      if (val) {
+        await apiPost("/task-add", { title: val });
+        lastTasksSig = "";
+        pollBackend();
+      }
+    };
+    document.getElementById("cc-mic").onclick = () => ipc({ cmd: "toggle_mic_mute" });
+    document.getElementById("cc-audio").onclick = () => document.getElementById("audio-popover").classList.toggle("hidden");
+    document.getElementById("cc-snip").onclick = () => sendChatMessage("Briefly describe what is on my screen right now, Sir.", true);
+    document.getElementById("cc-lock").onclick = () => apiPost("/pc-lock");
 
     // Shared Nav Buttons
     document.querySelectorAll("[data-nav]").forEach((b) => {

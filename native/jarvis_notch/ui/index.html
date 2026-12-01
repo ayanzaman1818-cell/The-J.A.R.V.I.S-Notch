@@ -217,29 +217,118 @@
 
           <div class="v-div"></div>
 
-          <!-- Section 3: System Monitor (CPU / RAM / DISK) -->
-          <div class="dash-sys">
-            <div class="sys-hdr">
-              <span id="sys-hdr-icon" class="sys-svg"></span>
-              <span>System</span>
+          <!-- Section 3: macOS Smart Stack (Scroll or Click Dots: Tasks ↕ Controls ↕ Network ↕ System) -->
+          <div id="smart-stack" class="smart-stack" title="Scroll to flip Smart Stack widgets">
+            <div class="ss-viewport">
+              <div id="ss-track" class="ss-track">
+                <!-- Card 0: Live Quick Tasks -->
+                <div class="ss-card">
+                  <div class="ss-hdr">
+                    <div class="ss-hdr-l">
+                      <span class="sys-svg green" data-ico="tasks"></span>
+                      <span>Tasks</span>
+                      <span id="ss-task-cnt" class="ss-badge">0</span>
+                    </div>
+                    <button id="ss-task-add-btn" class="ss-mini-btn" title="Quick add task">
+                      <span class="btn-ico" data-ico="plus"></span>
+                    </button>
+                  </div>
+                  <form id="ss-task-form" class="ss-add-form hidden">
+                    <input id="ss-task-input" type="text" autocomplete="off" placeholder="New task + Enter..." />
+                  </form>
+                  <div id="ss-task-list" class="ss-task-list"></div>
+                </div>
+
+                <!-- Card 1: macOS Control Center (2x2 Frosted Hardware Tiles) -->
+                <div class="ss-card">
+                  <div class="ss-hdr">
+                    <div class="ss-hdr-l">
+                      <span class="sys-svg cyan" data-ico="sliders"></span>
+                      <span>Controls</span>
+                    </div>
+                  </div>
+                  <div class="cc-grid">
+                    <button id="cc-mic" class="cc-tile" title="Toggle Hardware Mic Mute">
+                      <span id="cc-mic-ico" class="cc-ico"></span>
+                      <span id="cc-mic-lbl" class="cc-lbl">Mic On</span>
+                    </button>
+                    <button id="cc-audio" class="cc-tile" title="Switch Audio Output">
+                      <span class="cc-ico cyan" data-ico="speaker"></span>
+                      <span id="cc-audio-lbl" class="cc-lbl ellipsis">Audio</span>
+                    </button>
+                    <button id="cc-snip" class="cc-tile" title="Inspect Screen with AI">
+                      <span class="cc-ico purple" data-ico="screen"></span>
+                      <span class="cc-lbl">Snip AI</span>
+                    </button>
+                    <button id="cc-lock" class="cc-tile" title="Lock Windows PC">
+                      <span class="cc-ico amber" data-ico="lock"></span>
+                      <span class="cc-lbl">Lock PC</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Card 2: Live Network Speed & Connected Hardware -->
+                <div class="ss-card">
+                  <div class="ss-hdr">
+                    <div class="ss-hdr-l">
+                      <span id="ss-net-ico" class="sys-svg cyan" data-ico="wifi"></span>
+                      <span>Network</span>
+                    </div>
+                    <span id="ss-net-pill" class="ss-status-dot online"></span>
+                  </div>
+                  <div class="net-metrics">
+                    <div class="net-row">
+                      <span class="net-dir cyan">↓ Down</span>
+                      <span id="ss-net-down" class="net-val">0 B/s</span>
+                    </div>
+                    <div class="net-row">
+                      <span class="net-dir green">↑ Up</span>
+                      <span id="ss-net-up" class="net-val">0 B/s</span>
+                    </div>
+                    <div class="net-foot">
+                      <span class="btn-ico amber" data-ico="battery"></span>
+                      <span id="ss-batt-foot" class="ellipsis">AC Power</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Card 3: System Monitor (CPU / RAM / DISK) -->
+                <div class="ss-card">
+                  <div class="ss-hdr">
+                    <div class="ss-hdr-l">
+                      <span id="sys-hdr-icon" class="sys-svg"></span>
+                      <span>System</span>
+                    </div>
+                  </div>
+                  <div class="sys-rows">
+                    <div class="sys-row">
+                      <span id="cpu-icon" class="sys-svg cyan"></span>
+                      <span class="sys-name">CPU</span>
+                      <div class="sys-bar"><div id="cpu-fill" class="sys-fill cyan"></div></div>
+                      <span id="cpu-val" class="sys-pct">12%</span>
+                    </div>
+                    <div class="sys-row">
+                      <span id="ram-icon" class="sys-svg green"></span>
+                      <span class="sys-name">RAM</span>
+                      <div class="sys-bar"><div id="ram-fill" class="sys-fill green"></div></div>
+                      <span id="ram-val" class="sys-pct">48%</span>
+                    </div>
+                    <div class="sys-row">
+                      <span id="disk-icon" class="sys-svg amber"></span>
+                      <span class="sys-name">DISK</span>
+                      <div class="sys-bar"><div id="disk-fill" class="sys-fill amber"></div></div>
+                      <span id="disk-val" class="sys-pct">61%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div class="sys-row">
-              <span id="cpu-icon" class="sys-svg cyan"></span>
-              <span class="sys-name">CPU</span>
-              <div class="sys-bar"><div id="cpu-fill" class="sys-fill cyan"></div></div>
-              <span id="cpu-val" class="sys-pct">12%</span>
-            </div>
-            <div class="sys-row">
-              <span id="ram-icon" class="sys-svg green"></span>
-              <span class="sys-name">RAM</span>
-              <div class="sys-bar"><div id="ram-fill" class="sys-fill green"></div></div>
-              <span id="ram-val" class="sys-pct">48%</span>
-            </div>
-            <div class="sys-row">
-              <span id="disk-icon" class="sys-svg amber"></span>
-              <span class="sys-name">DISK</span>
-              <div class="sys-bar"><div id="disk-fill" class="sys-fill amber"></div></div>
-              <span id="disk-val" class="sys-pct">61%</span>
+            <!-- Authentic macOS Vertical Smart Stack Pager Dots -->
+            <div class="ss-dots" id="ss-dots">
+              <button class="ss-dot active" data-ss="0" title="Tasks"></button>
+              <button class="ss-dot" data-ss="1" title="Controls"></button>
+              <button class="ss-dot" data-ss="2" title="Network"></button>
+              <button class="ss-dot" data-ss="3" title="System"></button>
             </div>
           </div>
 
