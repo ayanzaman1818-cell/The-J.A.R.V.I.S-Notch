@@ -532,10 +532,12 @@
     }
     lastVol = d.vol; lastMuted = d.muted;
 
-    // Update Dashboard Volume Slider & System Monitor live
+    // Update Dashboard Volume Capsule & System Monitor live
+    const volPct = Math.round(d.vol * 100);
     const vf = document.getElementById("vol-fill");
-    vf.style.height = `${Math.round(d.vol * 100)}%`;
+    vf.style.height = `${volPct}%`;
     vf.classList.toggle("muted", d.muted);
+    document.getElementById("vol-pct-tip").textContent = d.muted ? "Mute" : `${volPct}%`;
     document.getElementById("vol-spk-btn").innerHTML = d.muted ? ICONS.muted : ICONS.speaker;
 
     document.getElementById("cpu-fill").style.width = `${d.cpu}%`;
@@ -1275,17 +1277,18 @@
       else apiPost("/timer-start", { seconds: 1500, label: "Focus Session" });
     };
 
-    // Vertical Volume Slider (click/drag/wheel) + Audio Output Switcher
+    // Vertical Volume Capsule (click/drag/wheel) + Audio Output Switcher
     const volSlider = document.getElementById("vol-slider");
+    const volCol = volSlider.closest(".dash-vol-col");
     const setVolFromEvent = (e) => {
       const rect = volSlider.getBoundingClientRect();
       const val = Math.max(0, Math.min(1, 1 - (e.clientY - rect.top) / rect.height));
       ipc({ cmd: "set_volume", val });
     };
     let draggingVol = false;
-    volSlider.onmousedown = (e) => { draggingVol = true; setVolFromEvent(e); };
+    volSlider.onmousedown = (e) => { draggingVol = true; volCol.classList.add("dragging"); setVolFromEvent(e); };
     window.addEventListener("mousemove", (e) => { if (draggingVol) setVolFromEvent(e); });
-    window.addEventListener("mouseup", () => { draggingVol = false; });
+    window.addEventListener("mouseup", () => { draggingVol = false; volCol.classList.remove("dragging"); });
     volSlider.addEventListener("wheel", (e) => {
       e.preventDefault();
       ipc({ cmd: "set_volume", val: Math.max(0, Math.min(1, hw.vol + (e.deltaY < 0 ? 0.05 : -0.05))) });

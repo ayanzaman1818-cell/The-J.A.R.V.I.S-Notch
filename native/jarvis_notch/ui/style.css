@@ -497,23 +497,50 @@ html, body {
 .sys-fill.amber { background: #fbbf24; }
 .sys-pct { width: 30px; text-align: right; font-size: 10.5px; font-weight: 700; color: #cbd5e1; font-variant-numeric: tabular-nums; }
 
-/* Dash Volume Column + Audio Switcher Popover */
+/* Dash Volume Column (iOS Control Center Capsule) + Audio Switcher Popover */
 .dash-vol-col {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 5px;
+  padding-top: 10px;
   flex-shrink: 0;
 }
+.vol-pct-tip {
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+.dash-vol-col:hover .vol-pct-tip,
+.dash-vol-col.dragging .vol-pct-tip {
+  opacity: 0.92;
+}
 .vol-slider {
-  width: 10px;
-  height: 82px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.12);
+  width: 18px;
+  height: 74px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.085);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
   position: relative;
   cursor: pointer;
   overflow: hidden;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
+}
+.vol-slider:hover,
+.dash-vol-col.dragging .vol-slider {
+  transform: scaleX(1.07);
+  border-color: rgba(255, 255, 255, 0.22);
 }
 .vol-fill {
   position: absolute;
@@ -521,23 +548,41 @@ html, body {
   right: 0;
   bottom: 0;
   height: 50%;
-  border-radius: 5px;
-  background: #60a5fa;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #f8fafc 0%, #bae6fd 35%, #60a5fa 100%);
+  box-shadow: 0 0 12px rgba(96, 165, 250, 0.35);
+  transition: height 75ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.vol-fill.muted { background: #f87171; }
+.dash-vol-col.dragging .vol-fill {
+  transition: none;
+}
+.vol-fill .vol-cap {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  right: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.85);
+}
+.vol-fill.muted {
+  background: linear-gradient(180deg, #fca5a5 0%, #f87171 50%, #ef4444 100%);
+  box-shadow: 0 0 10px rgba(248, 113, 113, 0.30);
+}
 .spk-btn {
-  width: 22px;
+  width: 24px;
   height: 22px;
   border: none;
-  border-radius: 6px;
-  background: transparent;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
   color: #cbd5e1;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
 }
-.spk-btn:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.spk-btn:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
 
 .audio-popover {
   position: absolute;
