@@ -35,7 +35,12 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::platform::windows::WindowBuilderExtWindows;
 use tao::window::WindowBuilder;
-use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMSBT_NONE, DWMWCP_DONOTROUND, DWMWA_BORDER_COLOR,
+    DWMWA_COLOR_NONE, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_NCRENDERING_POLICY,
+    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE,
+};
 use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
 use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -159,11 +164,50 @@ fn main() {
         .build(&event_loop)
         .expect("Failed to create JARVIS Notch window");
 
-    // Extract raw HWND for fullscreen-exclude check
+    // Extract raw HWND for fullscreen-exclude check & opt out of DWM/Wacos backdrop, shadows, and borders
     #[cfg(windows)]
     let raw_hwnd: isize = {
         use tao::platform::windows::WindowExtWindows;
-        window.hwnd()
+        let h = window.hwnd();
+        unsafe {
+            let hwnd = h as HWND;
+            let nc_disabled = DWMNCRP_DISABLED as u32;
+            let no_round = DWMWCP_DONOTROUND as u32;
+            let no_border = DWMWA_COLOR_NONE;
+            let no_backdrop = DWMSBT_NONE as u32;
+            let excl_peek: i32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_NCRENDERING_POLICY as u32,
+                &nc_disabled as *const _ as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &no_round as *const _ as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR as u32,
+                &no_border as *const _ as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE as u32,
+                &no_backdrop as *const _ as *const _,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_EXCLUDED_FROM_PEEK as u32,
+                &excl_peek as *const _ as *const _,
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+        h
     };
 
     let bounds = Arc::new(Mutex::new(NotchBounds::default()));
