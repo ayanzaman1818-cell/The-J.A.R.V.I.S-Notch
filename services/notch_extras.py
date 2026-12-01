@@ -946,6 +946,36 @@ class SyncedLyricsTracker:
             nxt_ts = float(lines[idx + 1][0]) if (idx + 1 < len(lines)) else (cur_ts + 4.2)
             return round(max(1.0, min(9.0, nxt_ts - cur_ts)), 2)
         return 3.5
+
+    def get_synced_reel_at(
+        self, artist: str, title: str, pos_sec: float, duration_sec: float = 0.0, offset_sec: float = 0.0
+    ) -> tuple[str, int, list[dict[str, Any]]]:
+        """Return (status, active_idx, [{t, text}, ...]) for true smooth vertical-scrolling Apple Music lyrics."""
+        key = f"{artist.strip().lower()}||{title.strip().lower()}"
+        with self._lock:
+            entry = self._cache.get(key)
+            fetching = self._fetching_key == key
+        if entry is None:
+            if not fetching:
+                self.request_track(artist, title, duration_sec=duration_sec)
+            return "loading", -1, []
+        status = entry.get("status", "none")
+        if status == "synced":
+            lines = entry.get("synced") or []
+            eff_pos = pos_sec + offset_sec
+            idx = -1
+            for i, row in enumerate(lines):
+                if row[0] <= eff_pos:
+                    idx = i
+                else:
+                    break
+            reel = [{"t": round(float(r[0]), 2), "text": str(r[1] or "♪  •  ♪")} for r in lines]
+            return "synced", idx, reel
+        if status == "plain":
+            pl = entry.get("plain") or []
+            reel = [{"t": -1.0, "text": str(ln)} for ln in pl if str(ln).strip()]
+            return "plain", 0 if reel else -1, reel
+        return "none", -1, []
         if status == "plain":
             pl: list[str] = entry["plain"]
             return "plain", pl[0] if pl else "", pl[1] if len(pl) > 1 else "", 1.0

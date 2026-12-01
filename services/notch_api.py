@@ -785,18 +785,19 @@ class _RustNotchRuntime:
         else:
             artist, song = source, track
 
-        # Synced Karaoke Lyrics
-        lyr_hdr, lyr_cur, lyr_nxt, lyr_prog, lyr_dur, lyr_status = "", "", "", 0.0, 3.5, "idle"
+        # Synced Karaoke Lyrics Reel
+        lyr_hdr, lyr_cur, lyr_nxt, lyr_status, lyr_idx = "", "", "", "idle", -1
+        lyr_reel: list[dict[str, Any]] = []
         if (playing or paused_grace) and track:
             self._ensure_cover_async(track)
-            lyr_status, cur_ln, nxt_ln, prog_ln = self._lyrics.get_lines_at(
+            lyr_status, lyr_idx, lyr_reel = self._lyrics.get_synced_reel_at(
                 artist, song, pos_s, duration_sec=dur_s, offset_sec=self._lyrics_offset_sec
             )
-            lyr_dur = self._lyrics.get_line_duration_at(artist, song, pos_s, offset_sec=self._lyrics_offset_sec)
+            if 0 <= lyr_idx < len(lyr_reel):
+                lyr_cur = lyr_reel[lyr_idx]["text"]
+            if 0 <= lyr_idx + 1 < len(lyr_reel):
+                lyr_nxt = lyr_reel[lyr_idx + 1]["text"]
             lyr_hdr = f"{song} · {artist}" if artist else song
-            lyr_cur = cur_ln or ""
-            lyr_nxt = nxt_ln or ""
-            lyr_prog = round(float(prog_ln or 0.0), 3)
 
         # Windows Clock App + Built-in Quick Timer
         self._clock.trigger_poll_async(force=False)
@@ -859,8 +860,8 @@ class _RustNotchRuntime:
                 "header": lyr_hdr,
                 "active_line": lyr_cur,
                 "next_line": lyr_nxt,
-                "progress": lyr_prog,
-                "line_dur": lyr_dur,
+                "active_idx": lyr_idx,
+                "reel": lyr_reel,
                 "offset_sec": round(self._lyrics_offset_sec, 1),
                 "status": str(lyr_status or "idle"),
             },

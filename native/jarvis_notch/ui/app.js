@@ -130,35 +130,13 @@
   let chimeTimer = null;
   let tuckedDodge = false;
 
-  // 60fps Audio Visualizer smoothing arrays, living album gradient & Apple Music karaoke state
+  // 60fps Audio Visualizer smoothing arrays, living album gradient & scrolling lyrics reel state
   const visBars = [0.16, 0.22, 0.26, 0.23, 0.19, 0.15];
   const callBars = [0.12, 0.12, 0.12, 0.12, 0.12, 0.12];
   let smoothSpk = 0, avgSpk = 0, smoothMic = 0;
   let visPhase = 0, callPhase = 0, orbPhase = 0, gradPhase = 0;
-  let lastLyrLine = "", prevLyrLine = "";
-  let lyrWords = [], lyrWordBounds = [];
-  let lyrProgBase = 0, lyrLineDur = 3.5, lyrProgTs = performance.now();
-
-  // Phonetic syllable + vowel-sustain + punctuation weights for natural Apple Music word-by-word flow
-  function buildPhoneticBounds(words) {
-    const weights = words.map((raw, idx) => {
-      const low = raw.toLowerCase();
-      const syls = Math.max(1, (low.match(/[aeiouy]+/g) || []).length);
-      let w = syls * 1.15 + Math.min(4, low.length) * 0.14;
-      if (/([aeiou])\1/.test(low) || /^(oh|ooh|yeah|whoa|hey|la|na)$/.test(low.replace(/[.,!?]+$/, ""))) w += 0.9;
-      if (/[,;]$/.test(raw)) w += 0.5;
-      else if (/(\.\.\.|—|-|!|\?)$/.test(raw)) w += 0.8;
-      if (idx === words.length - 1 && words.length > 1) w += 0.55;
-      return Math.max(0.85, w);
-    });
-    const total = weights.reduce((a, b) => a + b, 0) || 1;
-    let acc = 0;
-    return weights.map((w) => {
-      const start = acc / total;
-      acc += w;
-      return [start, acc / total];
-    });
-  }
+  let lastReelKey = "", lastReelIdx = -99;
+  let reelLineEls = [];
 
   // DOM refs
   const bgPath = document.getElementById("island-bg-path");
@@ -265,6 +243,7 @@
         setTimeout(() => document.getElementById("chat-input").focus(), 60);
       }
       if (state === "tools" && activeToolTab === 2) startMirrorCamera();
+      if (state === "lyrics") requestAnimationFrame(recenterLyricsReel);
     } else {
       pagesLayer.classList.remove("visible");
       document.querySelectorAll(".pill-view").forEach((el) => el.classList.add("hidden"));
@@ -457,38 +436,14 @@
       }
     }
 
-    // 60fps Apple Music Karaoke phonetic word-by-word lift, vocal float & settling
-    if (state === "lyrics" && lyrWords.length > 0 && lyrWordBounds.length === lyrWords.length) {
-      const mPlaying = Boolean(be && be.media && be.media.playing);
-      const dtSec = Math.min(0.9, (now - lyrProgTs) / 1000);
-      const rate = 1 / Math.max(0.85, lyrLineDur * 0.86);
-      const liveProg = Math.max(0, Math.min(1.02, lyrProgBase + (mPlaying ? dtSec * rate : 0)));
+    // Subtle vocal-energy glow on the active scrolling lyric line
+    if (state === "lyrics" && lastReelIdx >= 0 && lastReelIdx < reelLineEls.length) {
       const pal0 = (be && be.media && be.media.palette && be.media.palette[0]) || [56, 189, 248];
-      const maxLift = -(4.2 + smoothSpk * 3.8 + beatPunch * 2.4);
-      const glowPx = Math.round(10 + smoothSpk * 18);
-      const glowCss = `0 0 ${glowPx}px rgba(${pal0[0]},${pal0[1]},${pal0[2]},${(0.48 + smoothSpk * 0.48).toFixed(2)})`;
-
-      for (let i = 0; i < lyrWords.length; i++) {
-        const span = lyrWords[i];
-        const [ws, we] = lyrWordBounds[i];
-        const wSpan = Math.max(0.04, we - ws);
-        if (liveProg >= ws - 0.015 && liveProg <= we + 0.03) {
-          // Singer is actively singing this word -> smooth bell curve up at start, peak mid-word, settle at end!
-          const u = Math.max(0, Math.min(1, (liveProg - ws) / wSpan));
-          const bell = Math.sin(u * Math.PI);
-          span.className = "k-word singing";
-          span.style.setProperty("--word-lift", `${(maxLift * (0.35 + 0.65 * bell)).toFixed(2)}px`);
-          span.style.setProperty("--word-glow", glowCss);
-        } else if (liveProg > we + 0.03) {
-          span.className = "k-word sung";
-          span.style.removeProperty("--word-lift");
-          span.style.removeProperty("--word-glow");
-        } else {
-          span.className = "k-word";
-          span.style.removeProperty("--word-lift");
-          span.style.removeProperty("--word-glow");
-        }
-      }
+      const glowPx = Math.round(10 + smoothSpk * 16);
+      reelLineEls[lastReelIdx].style.setProperty(
+        "--lyr-glow",
+        `0 0 ${glowPx}px rgba(${pal0[0]},${pal0[1]},${pal0[2]},${(0.32 + smoothSpk * 0.42).toFixed(2)})`
+      );
     }
 
     drawVoiceOrb();
@@ -742,58 +697,59 @@
     }
     document.getElementById("cal-ev-text").textContent = be.event_label || "No urgent events today";
 
-    // Synced Karaoke Lyrics with smooth upward line glide & phonetic word-by-word sweep
+    // Smooth Apple Music Vertical Scrolling Lyrics Reel
     document.getElementById("lyr-title").textContent = lyr.header || "Live Synced Lyrics";
-    const activeLine = (lyr.active_line || "").trim();
-    const displayLine = activeLine || (m.playing ? "Searching synced lyrics..." : "Play a track to see live lyrics");
-    const lyrActiveEl = document.getElementById("lyr-active");
-    const lyrPrevEl = document.getElementById("lyr-prev");
-    const lyrNextEl = document.getElementById("lyr-next");
-
-    if (displayLine !== lastLyrLine) {
-      if (lastLyrLine && lastLyrLine !== "Searching synced lyrics..." && lastLyrLine !== "Play a track to see live lyrics") {
-        prevLyrLine = lastLyrLine;
-        lyrPrevEl.textContent = prevLyrLine;
-        lyrPrevEl.classList.remove("fade-out");
-        void lyrPrevEl.offsetWidth;
-        lyrPrevEl.classList.add("fade-out");
-      } else {
-        prevLyrLine = "";
-        lyrPrevEl.textContent = "";
-      }
-      lastLyrLine = displayLine;
-
-      // Rebuild phonetic per-word spans
-      lyrActiveEl.innerHTML = "";
-      lyrWords = [];
-      lyrWordBounds = [];
-      if (activeLine && activeLine !== "♪  •  ♪") {
-        const parts = activeLine.split(/\s+/).filter(Boolean);
-        lyrWordBounds = buildPhoneticBounds(parts);
-        for (const w of parts) {
-          const sp = document.createElement("span");
-          sp.className = "k-word";
-          sp.textContent = w;
-          lyrActiveEl.appendChild(sp);
-          lyrWords.push(sp);
-        }
-      } else {
-        lyrActiveEl.textContent = displayLine;
-      }
-
-      lyrActiveEl.classList.remove("line-enter");
-      lyrNextEl.classList.remove("line-enter");
-      void lyrActiveEl.offsetWidth;
-      lyrActiveEl.classList.add("line-enter");
-      lyrNextEl.classList.add("line-enter");
-    }
-
-    lyrLineDur = Number(lyr.line_dur || 3.5);
-    lyrProgBase = Number(lyr.progress || 0);
-    lyrProgTs = performance.now();
-
-    lyrNextEl.textContent = lyr.next_line || "";
     document.getElementById("lyr-off-val").textContent = `${lyr.offset_sec >= 0 ? "+" : ""}${Number(lyr.offset_sec || 0).toFixed(1)}s`;
+    const reel = Array.isArray(lyr.reel) ? lyr.reel : [];
+    const reelEl = document.getElementById("lyr-reel");
+    const emptyEl = document.getElementById("lyr-empty");
+    const stageEl = document.getElementById("lyr-stage");
+
+    if (!reel.length) {
+      reelEl.innerHTML = "";
+      reelLineEls = [];
+      lastReelKey = "";
+      lastReelIdx = -99;
+      emptyEl.classList.remove("hidden");
+      emptyEl.textContent = lyr.status === "loading"
+        ? "Searching synced lyrics..."
+        : (m.playing ? "No synced lyrics found for this track" : "Play a track to see live lyrics");
+    } else {
+      emptyEl.classList.add("hidden");
+      const rKey = `${lyr.header}|${reel.length}|${reel[0].text}`;
+      if (rKey !== lastReelKey) {
+        lastReelKey = rKey;
+        lastReelIdx = -99;
+        reelEl.innerHTML = "";
+        reelLineEls = [];
+        for (let i = 0; i < reel.length; i++) {
+          const item = reel[i];
+          const div = document.createElement("div");
+          div.className = "lyr-line";
+          div.textContent = item.text;
+          if (item.t >= 0) {
+            div.onclick = () => apiPost("/seek", { seconds: item.t });
+          }
+          reelEl.appendChild(div);
+          reelLineEls.push(div);
+        }
+      }
+
+      const targetIdx = Math.max(0, Math.min(reelLineEls.length - 1, Number(lyr.active_idx ?? 0)));
+      if (targetIdx !== lastReelIdx) {
+        lastReelIdx = targetIdx;
+        for (let i = 0; i < reelLineEls.length; i++) {
+          const el = reelLineEls[i];
+          if (i === targetIdx) el.className = "lyr-line active";
+          else if (i < targetIdx) el.className = "lyr-line past";
+          else if (i === targetIdx + 1) el.className = "lyr-line near";
+          else el.className = "lyr-line";
+        }
+      }
+
+      // Smoothly center the active line vertically inside the lyrics stage
+      recenterLyricsReel();
+    }
 
     // Model Switcher Label
     if (be.model_label) document.getElementById("chat-model-lbl").textContent = be.model_label;
@@ -822,6 +778,17 @@
       document.getElementById("toast-text").textContent = be.toast_body || "";
       setState("toast", 340);
       toastTimer = setTimeout(() => { if (state === "toast") setState("idle", 360); }, 5500);
+    }
+  }
+
+  function recenterLyricsReel() {
+    const stageEl = document.getElementById("lyr-stage");
+    const reelEl = document.getElementById("lyr-reel");
+    const actEl = reelLineEls[lastReelIdx];
+    if (actEl && stageEl && stageEl.clientHeight > 20) {
+      const stageMid = stageEl.clientHeight * 0.5;
+      const lineMid = actEl.offsetTop + actEl.offsetHeight * 0.5;
+      reelEl.style.transform = `translateY(${(stageMid - lineMid).toFixed(1)}px)`;
     }
   }
 
@@ -1347,7 +1314,7 @@
   updateIslandSVG(curW, curH);
   ipc({ cmd: "bounds", w: curW, h: curH, expanded: false, pinned: false });
   pollBackend();
-  setInterval(pollBackend, 550);
+  setInterval(pollBackend, 300);
   setInterval(updateCalendarClock, 15000);
   requestAnimationFrame(animLoop);
 })();
