@@ -61,7 +61,16 @@
     disk: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#fbbf24" stroke-width="1.4"><rect x="2.8" y="2" width="10.4" height="12" rx="2"/><circle cx="8" cy="7.5" r="2.4"/><circle cx="8" cy="7.5" r="0.8" fill="#fbbf24"/></svg>`,
     cal: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="#93c5fd" stroke-width="1.5"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.2 1.6v2.6M10.8 1.6v2.6" stroke-linecap="round"/></svg>`,
     bento: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1.4"/><rect x="9" y="2" width="5" height="5" rx="1.4"/><rect x="2" y="9" width="5" height="5" rx="1.4"/><rect x="9" y="9" width="5" height="5" rx="1.4"/></svg>`,
-    sparkles: `<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l1.6 4.4 4.4 1.6-4.4 1.6L8 13.5l-1.6-4.4L2 7.5l4.4-1.6L8 1.5Z"/></svg>`,
+    sparkles: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l1.6 4.4 4.4 1.6-4.4 1.6L8 13.5l-1.6-4.4L2 7.5l4.4-1.6L8 1.5Z"/></svg>`,
+    sparklesLg: `<svg width="20" height="20" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.2l1.8 4.6 4.6 1.8-4.6 1.8L8 14l-1.8-4.6L1.6 7.6l4.6-1.8L8 1.2Z"/></svg>`,
+    back: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 3.5L6 8l4.5 4.5"/></svg>`,
+    chevron: `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>`,
+    trash: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.2h11M6 4.2V2.8a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.4M4.2 4.2l.7 9a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.7-9"/></svg>`,
+    screen: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.6" width="12.4" height="8.4" rx="2"/><path d="M5.5 13.6h5M8 11v2.6"/></svg>`,
+    arrowUp: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5V3.5M4 7.2L8 3.2l4 4"/></svg>`,
+    globe: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><ellipse cx="8" cy="8" rx="2.6" ry="6"/><path d="M2.4 6h11.2M2.4 10h11.2"/></svg>`,
+    copy: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/></svg>`,
+    check: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#30d158" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.4l3 3 6.6-6.8"/></svg>`,
     hub: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="2.3"/><circle cx="3" cy="4" r="1.4"/><circle cx="13" cy="4" r="1.4"/><circle cx="8" cy="13.5" r="1.4"/><path d="M4.2 4.8L6.2 6.5M11.8 4.8L9.8 6.5M8 10.3v1.8"/></svg>`,
     pin: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6l-.8 4.2 2.3 2.3v1.2H3.5V9l2.3-2.3L5 2.5Z"/><path d="M8 10.2V14.5"/></svg>`,
     phone: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M3.6 2.2c.5-.3 1.2-.2 1.6.3l1.4 1.8c.3.5.3 1.1-.1 1.5l-.8.9c.7 1.3 1.8 2.4 3.1 3.1l.9-.8c.4-.4 1-.4 1.5-.1l1.8 1.4c.5.4.6 1.1.3 1.6-.6 1-1.7 1.6-2.9 1.4C6.5 12.6 3.4 9.5 2.7 5.6c-.2-1.2.4-2.3 1.4-2.9Z"/></svg>`,
@@ -751,8 +760,9 @@
       recenterLyricsReel();
     }
 
-    // Model Switcher Label
+    // Model Switcher Label & Interactive Dropdown
     if (be.model_label) document.getElementById("chat-model-lbl").textContent = be.model_label;
+    renderModelDropdown(be.model_presets || [], be.model_id || "");
 
     // Audio Output Devices
     renderAudioDevices(be.audio_devices || []);
@@ -991,15 +1001,89 @@
     if (chimeTimer) { clearInterval(chimeTimer); chimeTimer = null; }
   }
 
-  // ================= CHAT ENGINE =================
-  function appendChatBubble(role, text) {
+  // ================= CHAT ENGINE (RICH MARKDOWN + COPY + MODEL DROPDOWN) =================
+  let lastModelSig = "";
+  function renderModelDropdown(presets, activeId) {
+    const sig = `${activeId}|${presets.length}`;
+    if (sig === lastModelSig || !presets.length) return;
+    lastModelSig = sig;
+    const dd = document.getElementById("model-dropdown");
+    dd.innerHTML = "";
+    for (const p of presets) {
+      const isAct = (p.id || "").toLowerCase() === (activeId || "").toLowerCase();
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `model-opt${isAct ? " active" : ""}`;
+      b.innerHTML = `<span>${p.label}</span>${isAct ? ICONS.check : ""}`;
+      b.onclick = async () => {
+        dd.classList.add("hidden");
+        document.getElementById("btn-model-menu").classList.remove("open");
+        const r = await apiPost("/model-set", { model_id: p.id });
+        if (r.model_label) document.getElementById("chat-model-lbl").textContent = r.model_label;
+        pollBackend();
+      };
+      dd.appendChild(b);
+    }
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function renderRichMarkdown(raw) {
+    let html = escapeHtml(raw);
+    html = html.replace(/```(?:[a-zA-Z0-9_+-]+)?\n([\s\S]*?)```/g, "<pre>$1</pre>");
+    html = html.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+    html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    html = html.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+    html = html.replace(/\n/g, "<br>");
+    return html;
+  }
+
+  function appendChatBubble(role, text, { withScreen = false, loading = false } = {}) {
+    document.getElementById("chat-hero").classList.add("hidden");
     const box = document.getElementById("chat-messages");
+    box.classList.remove("hidden");
+
+    const row = document.createElement("div");
+    row.className = `msg-row ${role}`;
+    if (role === "assistant") {
+      const av = document.createElement("div");
+      av.className = "msg-avatar";
+      av.innerHTML = ICONS.sparkles;
+      row.appendChild(av);
+    }
+
     const div = document.createElement("div");
     div.className = `msg ${role}`;
-    div.textContent = text;
-    box.appendChild(div);
+    const content = document.createElement("div");
+    if (loading) {
+      content.innerHTML = `<div class="typing-dots"><span></span><span></span><span></span></div>`;
+    } else if (role === "user") {
+      content.innerHTML = (withScreen ? `<span class="screen-tag">${ICONS.screen}Screen</span>` : "") + escapeHtml(text);
+    } else {
+      content.innerHTML = renderRichMarkdown(text);
+    }
+    div.appendChild(content);
+
+    if (role === "assistant") {
+      const cbtn = document.createElement("button");
+      cbtn.type = "button";
+      cbtn.className = "msg-copy-btn";
+      cbtn.title = "Copy response";
+      cbtn.innerHTML = ICONS.copy;
+      cbtn.onclick = async () => {
+        await apiPost("/clipboard-copy", { text: div.dataset.raw || content.textContent || "" });
+        cbtn.innerHTML = ICONS.check;
+        setTimeout(() => (cbtn.innerHTML = ICONS.copy), 1200);
+      };
+      div.appendChild(cbtn);
+    }
+
+    row.appendChild(div);
+    box.appendChild(row);
     box.scrollTop = box.scrollHeight;
-    return div;
+    return { bubble: div, content };
   }
 
   async function sendChatMessage(query, withScreen = false, filePath = "") {
@@ -1007,15 +1091,18 @@
     if (!q || chatBusy) return;
     chatBusy = true;
     hasMessages = true;
-    setState("chat", 340);
-    appendChatBubble("user", withScreen ? `[Screen] ${q}` : q);
-    const thinking = appendChatBubble("assistant", "Thinking...");
-    document.getElementById("chat-send-btn").disabled = true;
+    setState("chat", 480);
+    appendChatBubble("user", q, { withScreen });
+    const pending = appendChatBubble("assistant", "", { loading: true });
+    const sendBtn = document.getElementById("chat-send-btn");
+    sendBtn.disabled = true;
 
     const res = await apiPost("/chat", { query: q, with_screen: withScreen, file_path: filePath });
-    thinking.textContent = res.reply || "No response received, Sir.";
+    const reply = res.reply || "No response received, Sir.";
+    pending.bubble.dataset.raw = reply;
+    pending.content.innerHTML = renderRichMarkdown(reply);
     document.getElementById("chat-messages").scrollTop = 999999;
-    document.getElementById("chat-send-btn").disabled = false;
+    sendBtn.disabled = false;
     chatBusy = false;
   }
 
@@ -1085,7 +1172,11 @@
     document.getElementById("td-bell-svg").innerHTML = ICONS.bell;
     document.getElementById("shelf-svg").innerHTML = ICONS.folder;
     document.getElementById("ask-spark-svg").innerHTML = ICONS.sparkles;
-    document.querySelectorAll(".nav-icon-btn").forEach((b) => (b.innerHTML = ICONS.close));
+    document.querySelectorAll(".nav-icon-btn[data-nav]").forEach((b) => (b.innerHTML = ICONS.close));
+    document.querySelectorAll("[data-ico]").forEach((el) => {
+      const svg = ICONS[el.dataset.ico];
+      if (svg) el.innerHTML = svg;
+    });
   }
 
   function bindEvents() {
@@ -1245,34 +1336,58 @@
     document.getElementById("lyr-minus").onclick = () => apiPost("/lyrics-offset", { delta: -0.5 }).then(pollBackend);
     document.getElementById("lyr-plus").onclick = () => apiPost("/lyrics-offset", { delta: 0.5 }).then(pollBackend);
 
-    // Quick Chat
-    document.getElementById("btn-model-cycle").onclick = async () => {
-      const r = await apiPost("/model-cycle");
-      if (r.model_label) document.getElementById("chat-model-lbl").textContent = r.model_label;
+    // Quick Chat (Model Dropdown, Hero Chips, Unified Composer, Screen-See, Mic, Clear)
+    const modelBtn = document.getElementById("btn-model-menu");
+    const modelDd = document.getElementById("model-dropdown");
+    modelBtn.onclick = (e) => {
+      e.stopPropagation();
+      const willOpen = modelDd.classList.contains("hidden");
+      modelDd.classList.toggle("hidden", !willOpen);
+      modelBtn.classList.toggle("open", willOpen);
     };
-    document.getElementById("btn-chat-screen").onclick = () => {
+    document.addEventListener("click", () => {
+      modelDd.classList.add("hidden");
+      modelBtn.classList.remove("open");
+    });
+
+    document.getElementById("btn-chat-voice-top").onclick = () => setState("voice", 480);
+    document.getElementById("btn-comp-mic").onclick = () => setState("voice", 480);
+
+    document.querySelectorAll(".hero-chip").forEach((chip) => {
+      chip.onclick = () => sendChatMessage(chip.dataset.prompt, chip.dataset.screen === "true");
+    });
+
+    const screenBtn = document.getElementById("btn-chat-screen");
+    screenBtn.onclick = () => {
       chatWithScreen = !chatWithScreen;
-      const b = document.getElementById("btn-chat-screen");
-      b.textContent = `Screen: ${chatWithScreen ? "On" : "Off"}`;
-      b.classList.toggle("on", chatWithScreen);
+      screenBtn.classList.toggle("armed", chatWithScreen);
+      screenBtn.title = chatWithScreen ? "Screen capture armed (click to disarm)" : "Attach live screen capture";
     };
+
     document.getElementById("btn-chat-clear").onclick = () => {
       hasMessages = false;
-      document.getElementById("chat-messages").innerHTML = `<div class="msg assistant">Conversation cleared, Sir.</div>`;
-      setState("chat", 300);
+      document.getElementById("chat-messages").innerHTML = "";
+      document.getElementById("chat-messages").classList.add("hidden");
+      document.getElementById("chat-hero").classList.remove("hidden");
+      setState("chat", 460);
     };
-    document.getElementById("chat-input").addEventListener("focus", () => ipc({ cmd: "focus_window" }));
+
+    const chatInput = document.getElementById("chat-input");
+    const sendBtn = document.getElementById("chat-send-btn");
+    chatInput.addEventListener("focus", () => ipc({ cmd: "focus_window" }));
+    chatInput.addEventListener("input", () => {
+      sendBtn.classList.toggle("ready", chatInput.value.trim().length > 0);
+    });
     document.getElementById("chat-form").onsubmit = (e) => {
       e.preventDefault();
-      const inp = document.getElementById("chat-input");
-      const val = inp.value.trim();
+      const val = chatInput.value.trim();
       if (!val) return;
-      inp.value = "";
+      chatInput.value = "";
+      sendBtn.classList.remove("ready");
       const ws = chatWithScreen;
       if (chatWithScreen) {
         chatWithScreen = false;
-        document.getElementById("btn-chat-screen").textContent = "Screen: Off";
-        document.getElementById("btn-chat-screen").classList.remove("on");
+        screenBtn.classList.remove("armed");
       }
       sendChatMessage(val, ws);
     };

@@ -268,7 +268,7 @@
         <!-- PAGE 1: 4-TAB UTILITY HUB (File Shelf, Clipboard, Webcam Mirror, Timer & Quick Tools) -->
         <section id="page-tools" class="page hidden">
           <div class="page-hdr">
-            <button class="nav-pill" data-nav="dashboard">← Home</button>
+            <button class="nav-pill icon-pill" data-nav="dashboard"><span class="btn-ico" data-ico="back"></span><span>Home</span></button>
             <div class="seg-tabs" id="tools-tabs">
               <button class="seg-btn active" data-tab="0">File Shelf</button>
               <button class="seg-btn" data-tab="1">Clipboard</button>
@@ -370,7 +370,7 @@
         <!-- PAGE 2: SYNCED LIVE KARAOKE LYRICS -->
         <section id="page-lyrics" class="page hidden">
           <div class="page-hdr lyr-top-hdr">
-            <button class="nav-pill" data-nav="dashboard">← Home</button>
+            <button class="nav-pill icon-pill" data-nav="dashboard"><span class="btn-ico" data-ico="back"></span><span>Home</span></button>
             <div class="lyr-hdr-mid">
               <img id="lyr-cover" class="lyr-cover hidden" alt="" />
               <span id="lyr-title" class="lyr-title ellipsis">Live Synced Lyrics</span>
@@ -397,32 +397,75 @@
           </div>
         </section>
 
-        <!-- PAGE 3: BORDERLESS QUICK CHAT -->
+        <!-- PAGE 3: APPLE-GRADE BORDERLESS QUICK CHAT -->
         <section id="page-chat" class="page hidden">
-          <div class="page-hdr">
-            <button class="nav-pill" data-nav="dashboard">← Home</button>
-            <button class="model-pill" id="btn-model-cycle" title="Click to switch LLM model">
-              <span class="brand-dot"></span>
-              <span id="chat-model-lbl">JARVIS Qwen 7B</span>
-            </button>
+          <div class="page-hdr chat-hdr">
+            <div class="chat-hdr-left">
+              <button class="nav-pill icon-pill" data-nav="dashboard" title="Back to Dashboard">
+                <span class="btn-ico" data-ico="back"></span><span>Home</span>
+              </button>
+              <button class="nav-icon-btn" id="btn-chat-voice-top" title="Voice Cloud Orb">
+                <span class="btn-ico" data-ico="mic"></span>
+              </button>
+            </div>
+            <div class="model-picker-wrap">
+              <button class="model-pill" id="btn-model-menu" title="Select AI Model">
+                <span class="btn-ico cyan" data-ico="sparkles"></span>
+                <span id="chat-model-lbl">JARVIS Qwen 7B</span>
+                <span class="btn-ico chev" data-ico="chevron"></span>
+              </button>
+              <div id="model-dropdown" class="model-dropdown hidden"></div>
+            </div>
             <div class="chat-hdr-right">
-              <button class="nav-pill" id="btn-chat-screen" title="Include screenshot with next message">Screen: Off</button>
-              <button class="nav-pill" id="btn-chat-clear">Clear</button>
+              <button class="nav-icon-btn" id="btn-chat-clear" title="Clear conversation">
+                <span class="btn-ico" data-ico="trash"></span>
+              </button>
+              <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
             </div>
           </div>
-          <div id="chat-messages" class="chat-messages">
-            <div class="msg assistant">At your service, Sir. How may I assist you?</div>
+
+          <!-- Hero Empty State (auto-hides once conversation starts) -->
+          <div id="chat-hero" class="chat-hero">
+            <div class="hero-emblem"><span class="btn-ico cyan" data-ico="sparklesLg"></span></div>
+            <div class="hero-title">At your service, Sir.</div>
+            <div class="hero-sub">Ask anything, inspect your screen, or command your PC.</div>
+            <div class="hero-chips">
+              <button class="hero-chip" data-prompt="Look at my screen right now and tell me what you see, Sir." data-screen="true">
+                <span class="btn-ico purple" data-ico="screen"></span><span>Inspect screen</span>
+              </button>
+              <button class="hero-chip" data-prompt="Give me a concise briefing of my tasks, reminders, and weather today, Sir." data-screen="false">
+                <span class="btn-ico cyan" data-ico="cal"></span><span>Daily briefing</span>
+              </button>
+              <button class="hero-chip" data-prompt="Run a quick PC health check on my CPU and RAM usage." data-screen="false">
+                <span class="btn-ico green" data-ico="cpu"></span><span>PC health</span>
+              </button>
+              <button class="hero-chip" data-prompt="Give me today's top 3 AI and tech headlines concisely." data-screen="false">
+                <span class="btn-ico amber" data-ico="globe"></span><span>Tech news</span>
+              </button>
+            </div>
           </div>
-          <form id="chat-form" class="chat-input-row">
+
+          <div id="chat-messages" class="chat-messages hidden"></div>
+
+          <!-- Unified Glass Composer Bar -->
+          <form id="chat-form" class="composer-bar">
+            <button type="button" id="btn-chat-screen" class="comp-ico-btn" title="Attach live screen capture">
+              <span class="btn-ico" data-ico="screen"></span>
+            </button>
             <input id="chat-input" type="text" autocomplete="off" placeholder="Ask J.A.R.V.I.S. anything..." />
-            <button type="submit" id="chat-send-btn" class="send-btn">Send</button>
+            <button type="button" id="btn-comp-mic" class="comp-ico-btn" title="Switch to Voice Orb">
+              <span class="btn-ico" data-ico="mic"></span>
+            </button>
+            <button type="submit" id="chat-send-btn" class="comp-send-btn" title="Send (Enter)">
+              <span class="btn-ico" data-ico="arrowUp"></span>
+            </button>
           </form>
         </section>
 
         <!-- PAGE 4: VOICE CLOUD ORB -->
         <section id="page-voice" class="page hidden">
           <div class="page-hdr">
-            <button class="nav-pill" data-nav="dashboard">← Home</button>
+            <button class="nav-pill icon-pill" data-nav="dashboard"><span class="btn-ico" data-ico="back"></span><span>Home</span></button>
             <span class="page-title">J.A.R.V.I.S Voice</span>
             <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
           </div>
@@ -437,7 +480,7 @@
         <!-- PAGE 5: SUGGESTIONS & COMPOSIO CONNECTIONS HUB -->
         <section id="page-suggestions" class="page hidden">
           <div class="page-hdr">
-            <button class="nav-pill" data-nav="dashboard">← Home</button>
+            <button class="nav-pill icon-pill" data-nav="dashboard"><span class="btn-ico" data-ico="back"></span><span>Home</span></button>
             <div class="seg-tabs" id="hub-tabs">
               <button class="seg-btn active" data-htab="0">Suggestions</button>
               <button class="seg-btn" data-htab="1">Connections Hub</button>
