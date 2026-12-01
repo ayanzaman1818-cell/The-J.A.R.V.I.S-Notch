@@ -41,7 +41,7 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_COLOR_NONE, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_SYSTEMBACKDROP_TYPE,
     DWMWA_WINDOW_CORNER_PREFERENCE,
 };
-use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, GetDC, GetPixel, ReleaseDC, SetWindowRgn};
+use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
 use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_OEM_2, VK_SPACE,
@@ -95,6 +95,10 @@ enum UserEvent {
         want_ignore_cursor: bool,
         fullscreen_hide: Option<bool>,
     },
+    ResizeWindow {
+        w: f64,
+        h: f64,
+    },
     EvalJs(String),
     FocusWindow,
     SetIgnoreCursor(bool),
@@ -147,12 +151,15 @@ fn main() {
         })
         .unwrap_or((0.0, 0.0, 1920.0, 1.0));
 
-    let win_x = mon_x + (mon_w - CANVAS_W) * 0.5;
+    let init_w = 136.0;
+    let init_h = 16.0;
+    let virtual_x = mon_x + (mon_w - CANVAS_W) * 0.5;
+    let win_x = mon_x + (mon_w - init_w) * 0.5;
     let win_y = mon_y;
 
     let window = WindowBuilder::new()
         .with_title("J.A.R.V.I.S Notch")
-        .with_inner_size(LogicalSize::new(CANVAS_W, CANVAS_H))
+        .with_inner_size(LogicalSize::new(init_w, init_h))
         .with_position(LogicalPosition::new(win_x, win_y))
         .with_decorations(false)
         .with_undecorated_shadow(false)
@@ -199,16 +206,6 @@ fn main() {
                 &excl_peek as *const _ as *const _,
                 std::mem::size_of::<i32>() as u32,
             );
-            // Initial tight Win32 hardware clip region so Wacos/DWM can never tint the empty 920x540 canvas!
-            let rgn = CreateRectRgn(
-                ((CANVAS_W * 0.5 - 64.0) * scale_factor).round() as i32,
-                0,
-                ((CANVAS_W * 0.5 + 64.0) * scale_factor).round() as i32,
-                (14.0 * scale_factor).round() as i32,
-            );
-            if !rgn.is_null() {
-                SetWindowRgn(hwnd, rgn, 1);
-            }
         }
         h
     };
@@ -272,22 +269,34 @@ fn main() {
             if let Ok(msg) = serde_json::from_str::<IpcMsg>(body) {
                 match msg {
                     IpcMsg::Bounds { w, h, expanded, pinned } => {
-                        if let Ok(mut b) = bounds_ipc.lock() {
+                        let (prev_w, prev_h) = if let Ok(mut b) = bounds_ipc.lock() {
+                            let old = (b.w, b.h);
                             b.w = w;
                             b.h = h;
                             b.expanded = expanded;
                             b.pinned = pinned;
-                        }
-                        // Tighten Win32 SetWindowRgn to active notch bounds so Wacos/DWM never tints empty canvas!
-                        unsafe {
-                            let ear = if h > 30.0 { 22.0 } else { 14.0 };
-                            let x0 = ((CANVAS_W * 0.5 - w * 0.5 - ear).max(0.0) * scale_factor).floor() as i32;
-                            let x1 = ((CANVAS_W * 0.5 + w * 0.5 + ear).min(CANVAS_W) * scale_factor).ceil() as i32;
-                            let y1 = (((h + 6.0).min(CANVAS_H)) * scale_factor).ceil() as i32;
-                            let rgn = CreateRectRgn(x0, 0, x1, y1.max(4));
-                            if !rgn.is_null() {
-                                SetWindowRgn(raw_hwnd as HWND, rgn, 1);
-                            }
+                            old
+                        } else {
+                            (w, h)
+                        };
+                        let ear = if h > 30.0 { 22.0 } else { 14.0 };
+                        let nw = (w + ear * 2.0).clamp(116.0, CANVAS_W);
+                        let nh = (h + 6.0).clamp(10.0, CANVAS_H);
+                        // Expand OS window immediately; when shrinking, wait until smooth CSS/SVG collapse finishes!
+                        if w >= prev_w - 1.0 && h >= prev_h - 1.0 {
+                            let _ = proxy_ipc.send_event(UserEvent::ResizeWindow { w: nw, h: nh });
+                        } else {
+                            let p_res = proxy_ipc.clone();
+                            let b_chk = Arc::clone(&bounds_ipc);
+                            thread::spawn(move || {
+                                thread::sleep(Duration::from_millis(540));
+                                if let Ok(cur) = b_chk.lock() {
+                                    let ce = if cur.h > 30.0 { 22.0 } else { 14.0 };
+                                    let cw = (cur.w + ce * 2.0).clamp(116.0, CANVAS_W);
+                                    let ch = (cur.h + 6.0).clamp(10.0, CANVAS_H);
+                                    let _ = p_res.send_event(UserEvent::ResizeWindow { w: cw, h: ch });
+                                }
+                            });
                         }
                     }
                     IpcMsg::Media { action } => {
@@ -541,10 +550,10 @@ fn main() {
                 prev_bt = Some(cur_bt);
             }
 
-            // Cursor position in logical DIPs relative to the 920x540 window
+            // Cursor position in logical DIPs relative to the virtual 920x540 center coordinate space
             let mut pt: POINT = unsafe { zeroed() };
             unsafe { GetCursorPos(&mut pt) };
-            let mx = (pt.x as f64 / scale_factor) - win_x;
+            let mx = (pt.x as f64 / scale_factor) - virtual_x;
             let my = (pt.y as f64 / scale_factor) - win_y;
             let lbtn = key_down(VK_LBUTTON);
             let just_clicked = lbtn && !prev_lbtn;
@@ -639,6 +648,11 @@ fn main() {
                     let script = format!("window.__jarvisTick && window.__jarvisTick({js_payload});");
                     let _ = webview.evaluate_script(&script);
                 }
+            }
+            Event::UserEvent(UserEvent::ResizeWindow { w, h }) => {
+                let nx = mon_x + (mon_w - w) * 0.5;
+                window.set_inner_size(LogicalSize::new(w, h));
+                window.set_outer_position(LogicalPosition::new(nx, win_y));
             }
             Event::UserEvent(UserEvent::EvalJs(script)) => {
                 let _ = webview.evaluate_script(&script);
