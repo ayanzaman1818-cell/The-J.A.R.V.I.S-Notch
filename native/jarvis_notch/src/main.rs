@@ -48,9 +48,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_OEM_2, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE,
-    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GetCursorPos, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WS_VISIBLE,
 };
 use wry::http::{header::CONTENT_TYPE, Response};
 use wry::{DragDropEvent, WebContext, WebViewBuilder};
@@ -131,6 +133,45 @@ fn cache_wav(name: &str) -> String {
 
 fn key_down(vk: u16) -> bool {
     unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 }
+}
+
+/// Enforces a pure borderless Win32 tool-overlay style directly via Win32 APIs,
+/// bypassing `tao`'s `set_window_flags` (which otherwise overwrites `GWL_STYLE` back to
+/// `WS_CAPTION | WS_THICKFRAME` and drops `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` on every
+/// hover/unhover or visibility change, causing WacOS / DWM to frame the notch as an app window).
+fn apply_overlay_styles(hwnd: HWND, ignore_cursor: bool) {
+    unsafe {
+        let cur_style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let vis_bit = cur_style & (WS_VISIBLE as isize);
+        let desired_style: isize =
+            ((WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) as isize) | vis_bit;
+        let desired_ex: isize = ((WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST)
+            | if ignore_cursor {
+                WS_EX_TRANSPARENT | WS_EX_LAYERED
+            } else {
+                0
+            }) as isize;
+
+        let style_changed = cur_style != desired_style;
+        if style_changed {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, desired_style);
+        }
+        let cur_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if cur_ex != desired_ex {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
+        }
+        if style_changed {
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
 }
 
 /// Immediately clears any Acrylic/BlurBehind AccentPolicy or DWM backdrop/shadow injected by WacOSWindow.dll.
@@ -265,24 +306,9 @@ fn main() {
                 &excl_peek as *const _ as *const _,
                 std::mem::size_of::<i32>() as u32,
             );
-            // Strip tao's leftover WS_CAPTION/WS_THICKFRAME/WS_SYSMENU into a pure borderless WS_POPUP overlay
-            // so WacOSShell / Stage Manager never mistakes the notch for a normal app window!
-            SetWindowLongPtrW(hwnd, GWL_STYLE, (WS_POPUP as u32) as isize);
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(
-                hwnd,
-                GWL_EXSTYLE,
-                ex | (WS_EX_TOOLWINDOW as isize) | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOPMOST as isize),
-            );
-            SetWindowPos(
-                hwnd,
-                null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            // Strip tao's WS_CAPTION/WS_THICKFRAME/WS_SYSMENU & WS_EX_APPWINDOW into a pure
+            // borderless WS_POPUP + WS_EX_TOOLWINDOW overlay BEFORE showing the window!
+            apply_overlay_styles(hwnd, true);
             clear_wacos_backdrop(hwnd);
         }
         h
@@ -458,8 +484,14 @@ fn main() {
         .build(&window)
         .expect("Failed to create JARVIS WebView2");
 
-    let _ = window.set_ignore_cursor_events(true);
-    window.set_visible(true);
+    // Show via Win32 SW_SHOWNOACTIVATE + direct styles (NEVER call tao's set_visible or
+    // set_ignore_cursor_events, because tao resets GWL_STYLE back to WS_CAPTION | WS_THICKFRAME!)
+    unsafe {
+        apply_overlay_styles(raw_hwnd as HWND, true);
+        ShowWindow(raw_hwnd as HWND, SW_SHOWNOACTIVATE);
+        apply_overlay_styles(raw_hwnd as HWND, true);
+        clear_wacos_backdrop(raw_hwnd as HWND);
+    }
     trim_process_working_set();
 
     // -------------------------------------------------------------------------
@@ -716,11 +748,17 @@ fn main() {
                 fullscreen_hide,
             }) => {
                 if let Some(hide) = fullscreen_hide {
-                    window.set_visible(!hide);
+                    unsafe {
+                        ShowWindow(
+                            raw_hwnd as HWND,
+                            if hide { SW_HIDE } else { SW_SHOWNOACTIVATE },
+                        );
+                    }
+                    apply_overlay_styles(raw_hwnd as HWND, want_ignore_cursor);
                 }
                 if want_ignore_cursor != last_ignore {
                     last_ignore = want_ignore_cursor;
-                    let _ = window.set_ignore_cursor_events(want_ignore_cursor);
+                    apply_overlay_styles(raw_hwnd as HWND, want_ignore_cursor);
                 }
                 if !js_payload.is_empty() {
                     let script = format!("window.__jarvisTick && window.__jarvisTick({js_payload});");
@@ -728,32 +766,35 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::ResizeWindow { w, h }) => {
-                // Single atomic SetWindowPos + clear any WacOSWindow.dll AccentPolicy blur injected on resize
+                // Single atomic SetWindowPos + keep pure WS_POPUP/WS_EX_TOOLWINDOW & clear any WacOS backdrop
                 let nx = mon_x + (mon_w - w) * 0.5;
                 unsafe {
                     SetWindowPos(
                         raw_hwnd as HWND,
-                        null_mut(),
+                        HWND_TOPMOST,
                         (nx * scale_factor).round() as i32,
                         (win_y * scale_factor).round() as i32,
                         (w * scale_factor).round() as i32,
                         (h * scale_factor).round() as i32,
-                        SWP_NOACTIVATE | SWP_NOZORDER,
+                        SWP_NOACTIVATE,
                     );
                 }
+                apply_overlay_styles(raw_hwnd as HWND, last_ignore);
                 clear_wacos_backdrop(raw_hwnd as HWND);
             }
             Event::UserEvent(UserEvent::EvalJs(script)) => {
                 let _ = webview.evaluate_script(&script);
             }
             Event::UserEvent(UserEvent::FocusWindow) => {
-                let _ = window.set_ignore_cursor_events(false);
                 last_ignore = false;
-                window.set_focus();
+                apply_overlay_styles(raw_hwnd as HWND, false);
+                unsafe {
+                    SetForegroundWindow(raw_hwnd as HWND);
+                }
             }
             Event::UserEvent(UserEvent::SetIgnoreCursor(ign)) => {
                 last_ignore = ign;
-                let _ = window.set_ignore_cursor_events(ign);
+                apply_overlay_styles(raw_hwnd as HWND, ign);
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
