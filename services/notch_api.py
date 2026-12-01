@@ -1196,32 +1196,42 @@ class _RustNotchRuntime:
     def _rust_exe_path(self) -> Path:
         return Path(__file__).resolve().parent.parent / "native" / "target" / "release" / "jarvis-notch.exe"
 
+    def _live_exe_path(self) -> Path:
+        p = Path(__file__).resolve().parent.parent / ".cache" / "jarvis-notch-live.exe"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
+
     def _spawn_rust_exe(self, *, kill_stale: bool = False) -> None:
+        import shutil
+
         exe = self._rust_exe_path()
         if not exe.is_file():
             return
+        live = self._live_exe_path()
         if kill_stale:
-            try:
-                subprocess.run(
-                    ["taskkill", "/F", "/IM", "jarvis-notch.exe"],
-                    capture_output=True,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-            except Exception:
-                pass
+            for img in ("jarvis-notch.exe", "jarvis-notch-live.exe"):
+                try:
+                    subprocess.run(
+                        ["taskkill", "/F", "/IM", img],
+                        capture_output=True,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                except Exception:
+                    pass
         try:
             self._exe_mtime = exe.stat().st_mtime
+            shutil.copy2(exe, live)
             self._proc = subprocess.Popen(
-                [str(exe)],
+                [str(live)],
                 cwd=str(Path(__file__).resolve().parent.parent),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-            log.info("Launched native Rust jarvis-notch.exe (pid=%s)", self._proc.pid)
+            log.info("Launched native Rust jarvis-notch-live.exe (pid=%s)", self._proc.pid)
         except Exception as exc:
-            log.warning("Failed to launch jarvis-notch.exe: %s", exc)
+            log.warning("Failed to launch jarvis-notch-live.exe: %s", exc)
 
     def _watchdog_loop(self) -> None:
-        """Auto-respawn jarvis-notch.exe if it exits or gets rebuilt."""
+        """Auto-respawn jarvis-notch-live.exe from a shadow copy so `cargo build --release` never hits file locks."""
         exe = self._rust_exe_path()
         while not self._stop_event.wait(1.5):
             try:
@@ -1241,7 +1251,7 @@ class _RustNotchRuntime:
                                 self._proc.kill()
                             except Exception:
                                 pass
-                    self._spawn_rust_exe(kill_stale=False)
+                    self._spawn_rust_exe(kill_stale=rebuilt)
             except Exception:
                 pass
 
