@@ -133,7 +133,7 @@
   // 60fps Audio Visualizer smoothing arrays & living album gradient phase
   const visBars = [0.16, 0.22, 0.26, 0.23, 0.19, 0.15];
   const callBars = [0.12, 0.12, 0.12, 0.12, 0.12, 0.12];
-  let smoothSpk = 0, smoothMic = 0;
+  let smoothSpk = 0, avgSpk = 0, smoothMic = 0;
   let visPhase = 0, callPhase = 0, orbPhase = 0, gradPhase = 0;
 
   // DOM refs
@@ -358,17 +358,21 @@
     curH = startH + (targetH - startH) * e;
     updateIslandSVG(curW, curH);
 
-    // Smooth low-pass filtered WASAPI peaks (eliminates nervous jiggling!)
-    const rawSpk = hw.spk > 1e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(hw.spk) + 42) / 42)) : 0;
-    const rawMic = hw.mic > 1e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(hw.mic) + 42) / 42)) : 0;
-    smoothSpk += (rawSpk - smoothSpk) * (rawSpk > smoothSpk ? 0.22 : 0.08);
-    smoothMic += (rawMic - smoothMic) * (rawMic > smoothMic ? 0.24 : 0.10);
+    // Volume-compensated live WASAPI dB metering (-54 dB .. -1 dB) with studio VU fast-attack / silky-decay
+    const compSpk = hw.muted ? 0 : (hw.spk / Math.max(0.16, hw.vol || 0.5));
+    const rawSpk = compSpk > 1.5e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(compSpk) + 54) / 53)) : 0;
+    const rawMic = hw.mic > 1.5e-4 ? Math.max(0, Math.min(1, (20 * Math.log10(hw.mic) + 48) / 47)) : 0;
+    // Fast attack on beats (0.48), smooth glide on release (0.14) -> LIVE & punchy without nervous jiggling
+    smoothSpk += (rawSpk - smoothSpk) * (rawSpk > smoothSpk ? 0.48 : 0.14);
+    avgSpk += (rawSpk - avgSpk) * 0.04;
+    const beatPunch = Math.max(0, Math.min(0.45, (rawSpk - avgSpk) * 1.8));
+    smoothMic += (rawMic - smoothMic) * (rawMic > smoothMic ? 0.40 : 0.14);
 
     // Animate flowing Apple Music-style album mesh gradient smoothly inside the notch
     if (ambientGroup.getAttribute("opacity") !== "0") {
       const isLyrics = state === "lyrics";
       const isDash = state === "dashboard";
-      gradPhase += isLyrics ? (0.011 + smoothSpk * 0.014) : (0.007 + smoothSpk * 0.008);
+      gradPhase += isLyrics ? (0.011 + smoothSpk * 0.016) : (0.007 + smoothSpk * 0.010);
       const cx = CANVAS_W * 0.5;
       const spreadX = isLyrics ? curW * 0.34 : (isDash ? curW * 0.26 : curW * 0.32);
       const baseY = curH * 0.52;
@@ -391,14 +395,19 @@
       glow3.setAttribute("ry", (isLyrics ? 150 + smoothSpk * 25 : Math.max(48, curH * 1.05)).toFixed(1));
     }
 
-    // Velvet, fluid 6-bar music visualizer (smooth sine, slow organic phase, damped springs)
-    visPhase += 0.032 + smoothSpk * 0.055;
-    const shapes = [0.68, 0.92, 1.0, 0.90, 0.78, 0.64];
-    const offs = [0.0, 1.05, 2.1, 3.15, 4.2, 5.25];
+    // Live, beat-reactive 6-band visualizer (punches instantly on beats, glides smoothly down, settles on silence)
+    visPhase += 0.055 + smoothSpk * 0.11;
+    const shapes = [0.64, 0.90, 1.00, 0.94, 0.82, 0.60];
+    const bandFreq = [0.78, 0.95, 1.12, 1.04, 0.88, 0.72];
+    const offs = [0.0, 1.15, 2.35, 3.55, 4.75, 5.85];
+    const punchWeights = [0.7, 1.0, 1.15, 0.95, 0.75, 0.55];
     for (let i = 0; i < 6; i++) {
-      const wave = 0.42 + 0.58 * (0.5 + 0.5 * Math.sin(visPhase * (0.85 + i * 0.08) + offs[i]));
-      const target = Math.max(0.16, smoothSpk * shapes[i] * wave);
-      visBars[i] += (target - visBars[i]) * (target > visBars[i] ? 0.18 : 0.08);
+      const wave = 0.38 + 0.62 * (0.5 + 0.5 * Math.sin(visPhase * bandFreq[i] + offs[i]));
+      const driven = smoothSpk > 0.02
+        ? Math.min(1.0, smoothSpk * shapes[i] * wave + beatPunch * punchWeights[i])
+        : 0.0;
+      const target = Math.max(0.14, driven);
+      visBars[i] += (target - visBars[i]) * (target > visBars[i] ? 0.44 : 0.14);
     }
     if (state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock") {
       const pal = (be && be.media && be.media.palette && be.media.palette.length >= 3)
