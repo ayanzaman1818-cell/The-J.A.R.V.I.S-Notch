@@ -71,6 +71,7 @@
     globe: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><ellipse cx="8" cy="8" rx="2.6" ry="6"/><path d="M2.4 6h11.2M2.4 10h11.2"/></svg>`,
     copy: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/></svg>`,
     check: `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="#30d158" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 8.4l3 3 6.6-6.8"/></svg>`,
+    eyedropper: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.8 2.4a1.8 1.8 0 0 1 2.6 2.6l-1.5 1.5.7.7-1.1 1.1-.8-.8-4.8 4.8-2.6.8.8-2.6 4.8-4.8-.8-.8 1.1-1.1.7.7 1.5-1.5Z"/></svg>`,
     hub: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="2.3"/><circle cx="3" cy="4" r="1.4"/><circle cx="13" cy="4" r="1.4"/><circle cx="8" cy="13.5" r="1.4"/><path d="M4.2 4.8L6.2 6.5M11.8 4.8L9.8 6.5M8 10.3v1.8"/></svg>`,
     pin: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6l-.8 4.2 2.3 2.3v1.2H3.5V9l2.3-2.3L5 2.5Z"/><path d="M8 10.2V14.5"/></svg>`,
     phone: `<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M3.6 2.2c.5-.3 1.2-.2 1.6.3l1.4 1.8c.3.5.3 1.1-.1 1.5l-.8.9c.7 1.3 1.8 2.4 3.1 3.1l.9-.8c.4-.4 1-.4 1.5-.1l1.8 1.4c.5.4.6 1.1.3 1.6-.6 1-1.7 1.6-2.9 1.4C6.5 12.6 3.4 9.5 2.7 5.6c-.2-1.2.4-2.3 1.4-2.9Z"/></svg>`,
@@ -1186,11 +1187,48 @@
     else stopMirrorCamera();
   }
 
+  const DRUM_MAX = [23, 59, 59];
+  const DRUM_ROW_H = 30;
+  const DRUM_CENTER_Y = 45; // (120px viewport - 30px row) / 2
+  const drumItems = [[], [], []];
+
+  function initIosDrums() {
+    for (let u = 0; u < 3; u++) {
+      const track = document.getElementById(`drum-${u}`);
+      track.innerHTML = "";
+      drumItems[u] = [];
+      for (let v = 0; v <= DRUM_MAX[u]; v++) {
+        const div = document.createElement("div");
+        div.className = "drum-item";
+        div.textContent = String(v).padStart(2, "0");
+        div.onclick = () => setDrumValue(u, v, true);
+        track.appendChild(div);
+        drumItems[u].push(div);
+      }
+      setDrumValue(u, wheelVals[u], false);
+    }
+  }
+
+  function setDrumValue(unit, val, withTick = true) {
+    const mod = DRUM_MAX[unit] + 1;
+    const next = ((val % mod) + mod) % mod;
+    const changed = next !== wheelVals[unit];
+    wheelVals[unit] = next;
+    const track = document.getElementById(`drum-${unit}`);
+    const shiftY = DRUM_CENTER_Y - next * DRUM_ROW_H;
+    track.style.transform = `translateY(${shiftY}px)`;
+    const list = drumItems[unit];
+    for (let i = 0; i < list.length; i++) {
+      const d = Math.abs(i - next);
+      if (d === 0) list[i].className = "drum-item active";
+      else if (d === 1) list[i].className = "drum-item near";
+      else list[i].className = "drum-item";
+    }
+    if (withTick && changed) ipc({ cmd: "play_wav", name: "ios_wheel_tick_v2.wav" });
+  }
+
   function stepWheel(unit, dir) {
-    const maxV = unit === 0 ? 23 : 59;
-    wheelVals[unit] = (wheelVals[unit] + dir + (maxV + 1)) % (maxV + 1);
-    document.getElementById(`wh-${unit}`).textContent = String(wheelVals[unit]).padStart(2, "0");
-    ipc({ cmd: "play_wav", name: "ios_wheel_tick_v2.wav" });
+    setDrumValue(unit, wheelVals[unit] + dir, true);
   }
 
   function injectStaticIcons() {
@@ -1326,40 +1364,46 @@
       document.getElementById("btn-mirror-light").textContent = `Ring Light: ${mirrorLightOn ? "On" : "Off"}`;
     };
 
-    // iPhone 3-Dial Timer
-    document.querySelectorAll(".wheel-col").forEach((col) => {
+    // True iOS 3-Drum Timer Wheel (scroll, drag, click, smooth preset roll!)
+    initIosDrums();
+    document.querySelectorAll(".drum-col").forEach((col) => {
       const unit = Number(col.dataset.unit);
-      col.querySelectorAll(".w-step").forEach((btn) => {
-        btn.onclick = () => stepWheel(unit, Number(btn.dataset.dir));
-      });
       col.addEventListener("wheel", (e) => {
         e.preventDefault();
-        stepWheel(unit, e.deltaY < 0 ? 1 : -1);
+        stepWheel(unit, e.deltaY > 0 ? 1 : -1);
       }, { passive: false });
+      let dragY = null;
+      col.addEventListener("mousedown", (e) => { dragY = e.clientY; });
+      window.addEventListener("mousemove", (e) => {
+        if (dragY === null) return;
+        const dy = e.clientY - dragY;
+        if (Math.abs(dy) >= 22) {
+          stepWheel(unit, dy < 0 ? 1 : -1);
+          dragY = e.clientY;
+        }
+      });
+      window.addEventListener("mouseup", () => { dragY = null; });
     });
     document.querySelectorAll(".tp-chip").forEach((c) => {
       c.onclick = () => {
         const mins = Number(c.dataset.min);
-        wheelVals = [0, mins, 0];
-        document.getElementById("wh-0").textContent = "00";
-        document.getElementById("wh-1").textContent = String(mins).padStart(2, "0");
-        document.getElementById("wh-2").textContent = "00";
-        ipc({ cmd: "play_wav", name: "ios_wheel_tick_v2.wav" });
+        setDrumValue(0, 0, false);
+        setDrumValue(1, mins, true);
+        setDrumValue(2, 0, false);
       };
     });
     document.getElementById("btn-timer-start").onclick = () => {
       const total = wheelVals[0] * 3600 + wheelVals[1] * 60 + wheelVals[2];
       if (total > 0) {
         apiPost("/timer-start", { seconds: total, label: "Notch Timer" });
-        setState("idle", 340);
+        setState("idle", 480);
       }
     };
     document.getElementById("btn-timer-stop").onclick = () => {
       apiPost("/timer-stop");
-      wheelVals = [0, 15, 0];
-      document.getElementById("wh-0").textContent = "00";
-      document.getElementById("wh-1").textContent = "15";
-      document.getElementById("wh-2").textContent = "00";
+      setDrumValue(0, 0, false);
+      setDrumValue(1, 15, true);
+      setDrumValue(2, 0, false);
     };
 
     // Quick Tools & Auto-Saved Scratchpad

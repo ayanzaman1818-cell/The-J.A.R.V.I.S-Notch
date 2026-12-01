@@ -319,30 +319,23 @@
             </div>
           </div>
 
-          <!-- Tab 3: iPhone 3-Dial Timer + Quick Tools + Notes -->
+          <!-- Tab 3: True iPhone 3-Drum Timer Wheel + Quick Tools + Notes -->
           <div class="tool-panel hidden" id="tool-tab-3">
             <div class="timer-tools-grid">
               <div class="wheel-box">
-                <div class="wheel-cols">
-                  <div class="wheel-col" data-unit="0">
-                    <div class="w-lbl">H</div>
-                    <button class="w-step" data-dir="1">▲</button>
-                    <div class="w-num" id="wh-0">00</div>
-                    <button class="w-step" data-dir="-1">▼</button>
+                <div class="ios-picker" id="ios-picker">
+                  <div class="ios-highlight-bar"></div>
+                  <div class="drum-col" data-unit="0" title="Scroll or drag to set hours">
+                    <div class="drum-track" id="drum-0"></div>
+                    <span class="drum-unit">hr</span>
                   </div>
-                  <span class="w-colon">:</span>
-                  <div class="wheel-col" data-unit="1">
-                    <div class="w-lbl">M</div>
-                    <button class="w-step" data-dir="1">▲</button>
-                    <div class="w-num" id="wh-1">15</div>
-                    <button class="w-step" data-dir="-1">▼</button>
+                  <div class="drum-col" data-unit="1" title="Scroll or drag to set minutes">
+                    <div class="drum-track" id="drum-1"></div>
+                    <span class="drum-unit">min</span>
                   </div>
-                  <span class="w-colon">:</span>
-                  <div class="wheel-col" data-unit="2">
-                    <div class="w-lbl">S</div>
-                    <button class="w-step" data-dir="1">▲</button>
-                    <div class="w-num" id="wh-2">00</div>
-                    <button class="w-step" data-dir="-1">▼</button>
+                  <div class="drum-col" data-unit="2" title="Scroll or drag to set seconds">
+                    <div class="drum-track" id="drum-2"></div>
+                    <span class="drum-unit">sec</span>
                   </div>
                 </div>
                 <div class="timer-presets">
@@ -353,14 +346,14 @@
                   <button class="tp-chip" data-min="45">45m</button>
                 </div>
                 <div class="timer-actions">
-                  <button class="pill-action green" id="btn-timer-start">Start Timer</button>
+                  <button class="pill-action green icon-pill" id="btn-timer-start"><span class="btn-ico" data-ico="play"></span><span>Start</span></button>
                   <button class="pill-action danger" id="btn-timer-stop">Reset</button>
                 </div>
               </div>
               <div class="quick-tools-side">
                 <div class="qt-row">
-                  <button class="qt-card" id="qt-color">Color Picker</button>
-                  <button class="qt-card" id="qt-voice">Voice Orb</button>
+                  <button class="qt-card icon-pill" id="qt-color"><span class="btn-ico amber" data-ico="eyedropper"></span><span>Color Picker</span></button>
+                  <button class="qt-card icon-pill" id="qt-voice"><span class="btn-ico cyan" data-ico="mic"></span><span>Voice Orb</span></button>
                 </div>
                 <textarea id="scratchpad-input" class="scratchpad" placeholder="Quick scratchpad notes (auto-saved)..."></textarea>
               </div>
