@@ -52,6 +52,8 @@ class _RustNotchRuntime:
         self._port = port
         self._server: ThreadingHTTPServer | None = None
         self._proc: subprocess.Popen[Any] | None = None
+        self._stop_event = threading.Event()
+        self._exe_mtime: float = 0.0
 
         from services.media_timeline import MediaTimelineTracker
         from services.notch_extras import SyncedLyricsTracker, WeatherTracker
@@ -638,31 +640,71 @@ class _RustNotchRuntime:
         except Exception as exc:
             log.warning("Could not bind Rust Notch API bridge: %s", exc)
 
-        # Launch native Rust jarvis-notch.exe
+        # Launch native Rust jarvis-notch.exe + auto-respawn / binary hot-reload watchdog
         if os.name == "nt":
-            exe = Path(__file__).resolve().parent.parent / "native" / "target" / "release" / "jarvis-notch.exe"
-            if exe.is_file():
-                try:
-                    # Stop any stale instance first
-                    subprocess.run(
-                        ["taskkill", "/F", "/IM", "jarvis-notch.exe"],
-                        capture_output=True,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
-                except Exception:
-                    pass
-                try:
-                    self._proc = subprocess.Popen(
-                        [str(exe)],
-                        cwd=str(Path(__file__).resolve().parent.parent),
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
-                    log.info("Launched native Rust jarvis-notch.exe (pid=%s)", self._proc.pid)
-                except Exception as exc:
-                    log.warning("Failed to launch jarvis-notch.exe: %s", exc)
+            self._stop_event.clear()
+            self._spawn_rust_exe(kill_stale=True)
+            threading.Thread(
+                target=self._watchdog_loop,
+                name="jarvis-rust-notch-watchdog",
+                daemon=True,
+            ).start()
         return True
 
+    def _rust_exe_path(self) -> Path:
+        return Path(__file__).resolve().parent.parent / "native" / "target" / "release" / "jarvis-notch.exe"
+
+    def _spawn_rust_exe(self, *, kill_stale: bool = False) -> None:
+        exe = self._rust_exe_path()
+        if not exe.is_file():
+            return
+        if kill_stale:
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/IM", "jarvis-notch.exe"],
+                    capture_output=True,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except Exception:
+                pass
+        try:
+            self._exe_mtime = exe.stat().st_mtime
+            self._proc = subprocess.Popen(
+                [str(exe)],
+                cwd=str(Path(__file__).resolve().parent.parent),
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            log.info("Launched native Rust jarvis-notch.exe (pid=%s)", self._proc.pid)
+        except Exception as exc:
+            log.warning("Failed to launch jarvis-notch.exe: %s", exc)
+
+    def _watchdog_loop(self) -> None:
+        """Auto-respawn jarvis-notch.exe if it exits or gets rebuilt by `cargo build --release`."""
+        exe = self._rust_exe_path()
+        while not self._stop_event.wait(1.5):
+            try:
+                if not exe.is_file():
+                    continue
+                cur_mtime = exe.stat().st_mtime
+                dead = self._proc is None or (self._proc.poll() is not None)
+                rebuilt = self._exe_mtime > 0.0 and cur_mtime > self._exe_mtime + 0.2
+                if dead or rebuilt:
+                    if rebuilt and self._proc is not None and self._proc.poll() is None:
+                        log.info("Detected rebuilt jarvis-notch.exe — hot-reloading Rust notch!")
+                        try:
+                            self._proc.terminate()
+                            self._proc.wait(timeout=2)
+                        except Exception:
+                            try:
+                                self._proc.kill()
+                            except Exception:
+                                pass
+                    self._spawn_rust_exe(kill_stale=False)
+            except Exception:
+                pass
+
     def stop(self) -> None:
+        self._stop_event.set()
         if self._proc is not None:
             try:
                 self._proc.terminate()
