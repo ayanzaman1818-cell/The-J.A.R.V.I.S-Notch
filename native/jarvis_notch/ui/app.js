@@ -382,14 +382,14 @@
     const beatPunch = Math.max(0, Math.min(0.45, (rawSpk - avgSpk) * 1.8));
     smoothMic += (rawMic - smoothMic) * (rawMic > smoothMic ? 0.40 : 0.14);
 
-    // Real 3-band loopback energy (auto-falls back cleanly to scalar peak if loopback is quiet)
-    const rawB = hw.muted ? 0 : Math.min(1, ((hw.bass || 0) / volComp) * 1.15);
-    const rawM = hw.muted ? 0 : Math.min(1, ((hw.mid || 0) / volComp) * 1.15);
-    const rawT = hw.muted ? 0 : Math.min(1, ((hw.treble || 0) / volComp) * 1.25);
-    const hasLoopback = (rawB + rawM + rawT) > 0.008;
+    // Real 3-band perceptual dB loopback energy (Bass / Vocals-Mids / Treble-Air, already dB-calibrated in Rust!)
+    const rawB = hw.muted ? 0 : Math.min(1, hw.bass || 0);
+    const rawM = hw.muted ? 0 : Math.min(1, hw.mid || 0);
+    const rawT = hw.muted ? 0 : Math.min(1, hw.treble || 0);
+    const hasLoopback = (rawB + rawM + rawT) > 0.01;
     const tgtB = hasLoopback ? rawB : smoothSpk;
-    const tgtM = hasLoopback ? rawM : smoothSpk * 0.85;
-    const tgtT = hasLoopback ? rawT : beatPunch * 1.4;
+    const tgtM = hasLoopback ? rawM : smoothSpk * 0.90;
+    const tgtT = hasLoopback ? rawT : Math.min(1, smoothSpk * 0.72 + beatPunch * 0.9);
 
     smBass += (tgtB - smBass) * (tgtB > smBass ? 0.42 : 0.11);
     smMid += (tgtM - smMid) * (tgtM > smMid ? 0.34 : 0.12);

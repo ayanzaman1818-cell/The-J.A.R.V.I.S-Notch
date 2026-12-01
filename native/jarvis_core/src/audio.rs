@@ -482,13 +482,25 @@ impl LoopbackSpectrum {
                             sum_t += t * t;
                         }
                         let inv_n = 1.0 / (num_frames as f32);
-                        // Scale RMS energies into vivid 0..1 perceptual loudness per band
-                        let rb = ((sum_b * inv_n).sqrt() * 4.2).clamp(0.0, 1.0);
-                        let rm = ((sum_m * inv_n).sqrt() * 5.2).clamp(0.0, 1.0);
-                        let rt = ((sum_t * inv_n).sqrt() * 9.5).clamp(0.0, 1.0);
+                        let rms_b = (sum_b * inv_n).sqrt();
+                        let rms_m = (sum_m * inv_n).sqrt();
+                        let rms_t = (sum_t * inv_n).sqrt();
+                        // Perceptual logarithmic dB scaling compensated for music's -3dB/oct pink-noise tilt:
+                        // Bass (-42..-6 dB), Vocals/Mids (-50..-12 dB), Treble/Air (-60..-18 dB)
+                        let db_norm = |rms: f32, floor_db: f32, ceil_db: f32| -> f32 {
+                            if rms <= 1e-6 {
+                                0.0
+                            } else {
+                                let db = 20.0 * rms.log10();
+                                ((db - floor_db) / (ceil_db - floor_db)).clamp(0.0, 1.0)
+                            }
+                        };
+                        let rb = db_norm(rms_b, -42.0, -6.0);
+                        let rm = db_norm(rms_m, -50.0, -12.0);
+                        let rt = db_norm(rms_t, -60.0, -18.0);
                         sm_b += (rb - sm_b) * if rb > sm_b { 0.55 } else { 0.18 };
-                        sm_m += (rm - sm_m) * if rm > sm_m { 0.50 } else { 0.18 };
-                        sm_t += (rt - sm_t) * if rt > sm_t { 0.60 } else { 0.22 };
+                        sm_m += (rm - sm_m) * if rm > sm_m { 0.55 } else { 0.18 };
+                        sm_t += (rt - sm_t) * if rt > sm_t { 0.62 } else { 0.22 };
                         had_audio = true;
                     }
                     let _ = rel_buf(cap, num_frames);
