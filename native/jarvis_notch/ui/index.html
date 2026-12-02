@@ -9,35 +9,42 @@
 </head>
 <body>
   <div id="stage">
-    <!-- Dynamic Island SVG Pitch-Black Silhouette (#07080b, zero outer glow) -->
+    <!-- Dynamic Island SVG Hardware OLED Silhouette (#050507, zero outer halo, subtle inner specular rim) -->
     <svg id="island-svg" width="920" height="540" viewBox="0 0 920 540" aria-hidden="true">
       <defs>
         <clipPath id="island-clip">
           <path id="island-clip-path" d="" />
         </clipPath>
+        <linearGradient id="island-rim-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
+          <stop offset="28%" stop-color="#ffffff" stop-opacity="0.03" />
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0.11" />
+        </linearGradient>
         <radialGradient id="alb-grad-1" cx="50%" cy="50%" r="50%">
-          <stop id="ag1-s0" offset="0%" stop-color="#38bdf8" stop-opacity="0.85" />
-          <stop id="ag1-s1" offset="52%" stop-color="#38bdf8" stop-opacity="0.32" />
-          <stop offset="100%" stop-color="#07080b" stop-opacity="0" />
+          <stop id="ag1-s0" offset="0%" stop-color="#38bdf8" stop-opacity="0.90" />
+          <stop id="ag1-s1" offset="50%" stop-color="#38bdf8" stop-opacity="0.34" />
+          <stop offset="100%" stop-color="#050507" stop-opacity="0" />
         </radialGradient>
         <radialGradient id="alb-grad-2" cx="50%" cy="50%" r="50%">
-          <stop id="ag2-s0" offset="0%" stop-color="#a855f7" stop-opacity="0.80" />
-          <stop id="ag2-s1" offset="52%" stop-color="#a855f7" stop-opacity="0.28" />
-          <stop offset="100%" stop-color="#07080b" stop-opacity="0" />
+          <stop id="ag2-s0" offset="0%" stop-color="#a855f7" stop-opacity="0.84" />
+          <stop id="ag2-s1" offset="50%" stop-color="#a855f7" stop-opacity="0.30" />
+          <stop offset="100%" stop-color="#050507" stop-opacity="0" />
         </radialGradient>
         <radialGradient id="alb-grad-3" cx="50%" cy="50%" r="50%">
-          <stop id="ag3-s0" offset="0%" stop-color="#34d399" stop-opacity="0.72" />
-          <stop id="ag3-s1" offset="52%" stop-color="#34d399" stop-opacity="0.24" />
-          <stop offset="100%" stop-color="#07080b" stop-opacity="0" />
+          <stop id="ag3-s0" offset="0%" stop-color="#34d399" stop-opacity="0.76" />
+          <stop id="ag3-s1" offset="50%" stop-color="#34d399" stop-opacity="0.26" />
+          <stop offset="100%" stop-color="#050507" stop-opacity="0" />
         </radialGradient>
       </defs>
-      <path id="island-bg-path" d="" fill="#07080b" />
+      <path id="island-bg-path" d="" fill="#050507" />
       <!-- Strictly interior living album-cover mesh gradient (never bleeds outside notch) -->
       <g id="ambient-group" clip-path="url(#island-clip)" opacity="0">
-        <ellipse id="ambient-glow-1" cx="280" cy="70" rx="220" ry="145" fill="url(#alb-grad-1)" />
-        <ellipse id="ambient-glow-2" cx="480" cy="110" rx="230" ry="155" fill="url(#alb-grad-2)" />
-        <ellipse id="ambient-glow-3" cx="620" cy="60" rx="200" ry="135" fill="url(#alb-grad-3)" />
+        <ellipse id="ambient-glow-1" cx="280" cy="70" rx="240" ry="155" fill="url(#alb-grad-1)" />
+        <ellipse id="ambient-glow-2" cx="480" cy="110" rx="250" ry="165" fill="url(#alb-grad-2)" />
+        <ellipse id="ambient-glow-3" cx="620" cy="60" rx="220" ry="145" fill="url(#alb-grad-3)" />
       </g>
+      <!-- Ultra-refined inner specular rim highlight clipped strictly inside hardware curves -->
+      <path id="island-rim-path" d="" fill="none" stroke="url(#island-rim-grad)" stroke-width="1.4" clip-path="url(#island-clip)" />
     </svg>
 
     <!-- Active Notch Content Container (tracks exact morphing width/height) -->
@@ -169,10 +176,10 @@
       <!-- ================= EXPANDED PAGES LAYER (8 FULL PAGES) ================= -->
       <div id="pages-layer" class="hidden">
 
-        <!-- PAGE 0: WIDE DOCKBAR PC DASHBOARD -->
+        <!-- PAGE 0: APPLE BENTO DOCKBAR DASHBOARD -->
         <section id="page-dashboard" class="page hidden">
-          <!-- Section 1: Now Playing Card (magnetically hides when idle) -->
-          <div id="dash-music-sec" class="dash-music hidden">
+          <!-- Section 1: Recessed Now Playing Glass Bento (magnetically hides when idle) -->
+          <div id="dash-music-sec" class="dash-music bento-card bento-s1 hidden">
             <div id="dash-cover-wrap" class="dash-cover-wrap" title="Click for Synced Lyrics · Right-click to focus player">
               <img id="dash-cover" class="dash-cover hidden" alt="" />
               <div id="dash-cover-fb" class="dash-cover-fb"></div>
@@ -197,11 +204,10 @@
                 </div>
               </div>
             </div>
-            <div class="v-div"></div>
           </div>
 
-          <!-- Section 2: Month + Weather + Clock + 7-Day Strip + 4-Pill Quick Bar + Event -->
-          <div id="dash-cal-sec" class="dash-cal">
+          <!-- Section 2: Recessed Calendar + Weather + 7-Day Strip + Tinted Glass Quick Triggers -->
+          <div id="dash-cal-sec" class="dash-cal bento-card bento-s2">
             <div class="cal-top">
               <span id="cal-month" class="cal-month">Dec</span>
               <div id="cal-weather" class="cal-weather hidden">
@@ -212,10 +218,10 @@
             </div>
             <div id="cal-strip" class="cal-strip"></div>
             <div class="quick-pills">
-              <button class="qpill amber" id="qp-timer">Timer</button>
-              <button class="qpill slate" id="qp-mirror">Mirror</button>
-              <button class="qpill purple" id="qp-snip">Snip</button>
-              <button class="qpill green" id="qp-focus">Focus</button>
+              <button class="qpill amber" id="qp-timer"><span class="qp-ico" data-ico="clock"></span><span>Timer</span></button>
+              <button class="qpill slate" id="qp-mirror"><span class="qp-ico" data-ico="mirror"></span><span>Mirror</span></button>
+              <button class="qpill purple" id="qp-snip"><span class="qp-ico" data-ico="screen"></span><span>Snip</span></button>
+              <button class="qpill green" id="qp-focus"><span class="qp-ico" data-ico="focus"></span><span>Focus</span></button>
             </div>
             <div class="cal-event">
               <span id="cal-ev-icon" class="ev-svg"></span>
@@ -223,10 +229,10 @@
             </div>
           </div>
 
-          <div id="dash-cal-div" class="v-div"></div>
+          <div id="dash-cal-div" class="v-div v-div-bento"></div>
 
-          <!-- Section 3: macOS Smart Stack (Scroll or Click Dots: Tasks ↕ Controls ↕ Network ↕ System) -->
-          <div id="smart-stack" class="smart-stack" title="Scroll to flip Smart Stack widgets">
+          <!-- Section 3: Recessed macOS Smart Stack Bento (Scroll or Click Dots: Tasks ↕ Controls ↕ Network ↕ System) -->
+          <div id="smart-stack" class="smart-stack bento-card bento-s3" title="Scroll to flip Smart Stack widgets">
             <div class="ss-viewport">
               <div id="ss-track" class="ss-track">
                 <!-- Card 0: Live Quick Tasks -->
@@ -341,7 +347,7 @@
           </div>
 
           <!-- Section 4: iOS Control Center Volume Capsule + Audio Output Switcher -->
-          <div class="dash-vol-col">
+          <div class="dash-vol-col bento-s4">
             <div id="vol-pct-tip" class="vol-pct-tip">50%</div>
             <div id="vol-slider" class="vol-slider" title="Drag or scroll to adjust volume">
               <div id="vol-fill" class="vol-fill"><span class="vol-cap"></span></div>
@@ -354,11 +360,11 @@
             </div>
           </div>
 
-          <!-- Section 5: Compact Action Rail (Calendar/Tasks icons when music is playing + AI Chat, Tools, Hub, Pin) -->
-          <div id="dash-rail" class="dash-rail">
+          <!-- Section 5: Unified Squircle Action Rail (Calendar/Tasks icons when music is playing + AI Chat, Tools, Hub, Pin) -->
+          <div id="dash-rail" class="dash-rail bento-s5">
             <button class="rail-btn blue hidden" id="btn-dash-cal" title="Calendar & Weather"></button>
             <button class="rail-btn green hidden" id="btn-dash-tasks" title="Tasks & Smart Stack"><span id="btn-dash-tasks-ico"></span><span id="tasks-rail-dot" class="rail-dot hidden"></span></button>
-            <button class="rail-btn cyan" id="btn-open-chat" title="Quick AI Chat"></button>
+            <button class="rail-btn cyan" id="btn-open-chat" title="Quick AI Chat · Right-click: VoiceOS Studio"></button>
             <button class="rail-btn" id="btn-open-tools" title="Utility Hub (Files, Clipboard, Mirror, Timer)"></button>
             <button class="rail-btn purple" id="btn-open-hub" title="Suggestions & Composio Connections"></button>
             <button class="rail-btn" id="btn-pin" title="Pin Notch Open"></button>

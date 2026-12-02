@@ -26,18 +26,18 @@
     hover_music: [276, 28],
     idle_music_clock: [326, 26],
     hover_music_clock: [404, 36],
-    dashboard: [596, 140],
-    dashboard_music: [456, 140],
-    dashboard_music_cal: [712, 144],
-    dashboard_music_tasks: [632, 144],
-    tools: [620, 262],
-    lyrics: [586, 236],
-    toast: [422, 80],
-    timer_done: [436, 80],
-    suggestions: [504, 480],
-    chat: [568, 348],
-    chat_active: [568, 476],
-    voice: [528, 296],
+    dashboard: [646, 150],
+    dashboard_music: [492, 150],
+    dashboard_music_cal: [762, 152],
+    dashboard_music_tasks: [682, 152],
+    tools: [640, 274],
+    lyrics: [604, 248],
+    toast: [436, 84],
+    timer_done: [448, 84],
+    suggestions: [524, 488],
+    chat: [584, 360],
+    chat_active: [584, 484],
+    voice: [544, 308],
   };
 
   const EXPANDED = new Set([
@@ -53,7 +53,12 @@
     lyrics: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="2.5" y1="4" x2="13.5" y2="4"/><line x1="2.5" y1="8" x2="11.5" y2="8"/><line x1="2.5" y1="12" x2="8.5" y2="12"/></svg>`,
     close: `<svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="3" x2="11" y2="11"/><line x1="11" y1="3" x2="3" y2="11"/></svg>`,
     speaker: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 6h2.8L8.4 3v10L4.8 10H2a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><path d="M10.8 5.4a3.6 3.6 0 0 1 0 5.2M12.7 3.6a6.2 6.2 0 0 1 0 8.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
-    muted: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 6h2.8L8.4 3v10L4.8 10H2a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><path d="M11 6l3.5 4M14.5 6L11 10" stroke="#f87171" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+    speakerLow: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3 6h2.8L9.4 3v10L5.8 10H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/></svg>`,
+    speakerMid: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2.4 6h2.8L8.8 3v10L5.2 10H2.4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><path d="M11.2 5.4a3.6 3.6 0 0 1 0 5.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+    muted: `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M2 6h2.8L8.4 3v10L4.8 10H2a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><path d="M11 6l3.5 4M14.5 6L11 10" stroke="#ff453a" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+    clock: `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="8" cy="8.5" r="5.5"/><path d="M8 5.5v3l2 1.2M6.2 1.8h3.6"/></svg>`,
+    mirror: `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="3.5" width="12" height="9" rx="2.4"/><circle cx="8" cy="8" r="2.2"/></svg>`,
+    focus: `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8" cy="8" r="5.8"/><circle cx="8" cy="8" r="2.2" fill="currentColor" stroke="none"/></svg>`,
     sun: `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3" fill="#fbbf24"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>`,
     moon: `<svg width="14" height="14" viewBox="0 0 16 16" fill="#93c5fd"><path d="M13.2 10.2A5.8 5.8 0 0 1 5.8 2.8a5.8 5.8 0 1 0 7.4 7.4Z"/></svg>`,
     cloud: `<svg width="15" height="15" viewBox="0 0 16 16" fill="#cbd5e1"><path d="M4.5 12.5h7.2a2.8 2.8 0 0 0 .4-5.6A4 4 0 0 0 4.3 6a2.6 2.6 0 0 0 .2 6.5Z"/></svg>`,
@@ -179,7 +184,16 @@
   // DOM refs
   const bgPath = document.getElementById("island-bg-path");
   const clipPathEl = document.getElementById("island-clip-path");
+  const rimPath = document.getElementById("island-rim-path");
   const ambientGroup = document.getElementById("ambient-group");
+  let lastSpkTier = "";
+
+  function volumeIconTier(pct, muted) {
+    if (muted || pct <= 0) return "muted";
+    if (pct <= 33) return "speakerLow";
+    if (pct <= 66) return "speakerMid";
+    return "speaker";
+  }
   const glow1 = document.getElementById("ambient-glow-1");
   const glow2 = document.getElementById("ambient-glow-2");
   const glow3 = document.getElementById("ambient-glow-3");
@@ -299,6 +313,7 @@
     if (nh <= 0.25) {
       bgPath.setAttribute("d", "");
       clipPathEl.setAttribute("d", "");
+      if (rimPath) rimPath.setAttribute("d", "");
       shell.style.width = "0px";
       shell.style.height = "0px";
       shell.style.opacity = "0";
@@ -308,13 +323,14 @@
     const cx = CANVAS_W * 0.5;
     const left = cx - nw * 0.5;
     const right = cx + nw * 0.5;
-    // Continuous ear & bottom corner radius (zero single-frame jumps across any height!)
-    const ear = Math.min(16, nh * 0.55);
-    const r = nh <= 31 ? nh * 0.58 : Math.min(28, 18 + (nh - 31) * (10 / 45));
+    // Continuous Apple concave outer ear fillets & smooth squircle corner radius (zero jumps)
+    const ear = Math.min(18, nh * 0.56);
+    const r = nh <= 31 ? nh * 0.58 : Math.min(30, 18 + (nh - 31) * (12 / 48));
     const yBot = Math.max(ear, nh - r);
     const d = `M ${left - ear} 0 Q ${left} 0 ${left} ${ear} L ${left} ${yBot} Q ${left} ${nh} ${left + r} ${nh} L ${right - r} ${nh} Q ${right} ${nh} ${right} ${yBot} L ${right} ${ear} Q ${right} 0 ${right + ear} 0 Z`;
     bgPath.setAttribute("d", d);
     clipPathEl.setAttribute("d", d);
+    if (rimPath) rimPath.setAttribute("d", d);
     shell.style.width = `${nw.toFixed(1)}px`;
     shell.style.height = `${nh.toFixed(1)}px`;
     shell.style.borderBottomLeftRadius = `${r.toFixed(1)}px`;
@@ -325,12 +341,9 @@
 
   function syncVisibleLayers(stateChanged = true) {
     const isExp = EXPANDED.has(state);
-    pillLayer.classList.toggle("hidden", isExp);
+    pillLayer.classList.toggle("is-expanded", isExp);
     pagesLayer.classList.toggle("hidden", !isExp);
     if (isExp) {
-      if (!pagesLayer.classList.contains("visible")) {
-        requestAnimationFrame(() => pagesLayer.classList.add("visible"));
-      }
       const map = {
         dashboard: "page-dashboard",
         tools: "page-tools",
@@ -346,6 +359,16 @@
         el.classList.toggle("hidden", el.id !== targetId);
       });
       if (state === "dashboard") syncDashboardLayout();
+      if (stateChanged) {
+        pagesLayer.classList.remove("visible");
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (EXPANDED.has(state)) pagesLayer.classList.add("visible");
+          });
+        });
+      } else if (!pagesLayer.classList.contains("visible")) {
+        requestAnimationFrame(() => pagesLayer.classList.add("visible"));
+      }
       if (state === "chat" && stateChanged) {
         ipc({ cmd: "focus_window" });
         setTimeout(() => document.getElementById("chat-input").focus(), 60);
@@ -457,7 +480,9 @@
   function animLoop(now) {
     const dt = Math.min(0.035, Math.max(0.001, (now - lastAnimTs) / 1000));
     lastAnimTs = now;
-    const omega = EXPANDED.has(state) ? 13.5 : 14.5;
+    // Distinct Apple expansion (lush, silky) vs brisk retraction (clean bezel tuck) spring constants
+    const expanding = (targetH > curH + 0.5) || (targetW > curW + 0.5);
+    const omega = expanding ? 13.6 : 16.0;
     [curW, velW] = stepCriticalSpring(curW, velW, targetW, dt, omega);
     [curH, velH] = stepCriticalSpring(curH, velH, targetH, dt, omega);
     updateIslandSVG(curW, curH);
@@ -738,7 +763,7 @@
     }
     lastVol = d.vol; lastMuted = d.muted;
 
-    // Update Dashboard Volume Capsule & System Monitor live
+    // Update Dashboard Volume Capsule (with 3-stage dynamic speaker icon morph) & System Monitor live
     const volPct = Math.round(d.vol * 100);
     const vf = document.getElementById("vol-fill");
     vf.style.height = `${volPct}%`;
@@ -746,7 +771,11 @@
     const vcap = vf.querySelector(".vol-cap");
     if (vcap) vcap.style.opacity = d.muted || volPct < 6 ? "0" : Math.min(0.65, volPct / 50).toFixed(2);
     document.getElementById("vol-pct-tip").textContent = d.muted ? "Mute" : `${volPct}%`;
-    document.getElementById("vol-spk-btn").innerHTML = d.muted ? ICONS.muted : ICONS.speaker;
+    const spkTier = volumeIconTier(volPct, d.muted);
+    if (spkTier !== lastSpkTier) {
+      lastSpkTier = spkTier;
+      document.getElementById("vol-spk-btn").innerHTML = ICONS[spkTier];
+    }
 
     document.getElementById("cpu-fill").style.width = `${d.cpu}%`;
     document.getElementById("cpu-val").textContent = `${d.cpu}%`;
@@ -843,7 +872,7 @@
         }
       } else if (nowMs < hudUntil) {
         desired = "idle_hud";
-        document.getElementById("hud-icon").innerHTML = hudKind === "bright" ? ICONS.sun : (hudMuted ? ICONS.muted : ICONS.speaker);
+        document.getElementById("hud-icon").innerHTML = hudKind === "bright" ? ICONS.sun : ICONS[volumeIconTier(hudPct, hudMuted)];
         const hf = document.getElementById("hud-fill");
         hf.style.width = `${hudMuted && hudKind === "vol" ? 0 : hudPct}%`;
         if (hudKind === "bright") {

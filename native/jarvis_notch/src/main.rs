@@ -697,7 +697,7 @@ fn main() {
 
             let b = bounds_bg.lock().map(|g| *g).unwrap_or_default();
             let cx = CANVAS_W * 0.5;
-            let ear = if b.h > 30.0 { 18.0 } else { 10.0 };
+            let ear = if b.h > 30.0 { 20.0 } else { 12.0 };
             // When tucked (h <= 6px) for Chrome tab-bar dodge, ONLY top 2px accepts cursor so tabs below are 100% click-through!
             let inside_notch = if b.h <= 6.0 && !b.expanded {
                 (mx - cx).abs() <= 140.0 && my >= -2.0 && my <= 2.0
