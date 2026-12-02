@@ -62,8 +62,10 @@ html, body {
   top: 0;
   left: 50%;
   transform: translateX(-50%);
-  width: 96px;
-  height: 7px;
+  width: 64px;
+  height: 0px;
+  opacity: 0;
+  visibility: hidden;
   overflow: hidden;
   border-bottom-left-radius: 28px;
   border-bottom-right-radius: 28px;

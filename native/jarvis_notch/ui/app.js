@@ -6,8 +6,8 @@
 
   // All 28 Dynamic Island state dimensions (matching exact polished proportions)
   const SIZES = {
-    tucked: [76, 3],
-    idle: [96, 7],
+    tucked: [64, 0],
+    idle: [64, 0],
     hover: [176, 22],
     idle_privacy: [122, 18],
     idle_lock: [134, 24],
@@ -112,8 +112,8 @@
 
   // ================= STATE =================
   let state = "idle";
-  let curW = 96, curH = 7;
-  let startW = 96, startH = 7, targetW = 96, targetH = 7;
+  let curW = 64, curH = 0;
+  let startW = 64, startH = 0, targetW = 64, targetH = 0;
   let animStart = performance.now(), animDur = 320;
   let pinned = false;
   let hasMessages = false;
@@ -226,11 +226,20 @@
   }
 
   function updateIslandSVG(nw, nh) {
+    if (nh <= 0.25) {
+      bgPath.setAttribute("d", "");
+      clipPathEl.setAttribute("d", "");
+      shell.style.width = "0px";
+      shell.style.height = "0px";
+      shell.style.opacity = "0";
+      shell.style.visibility = "hidden";
+      return;
+    }
     const cx = CANVAS_W * 0.5;
     const left = cx - nw * 0.5;
     const right = cx + nw * 0.5;
-    const ear = nh > 30 ? 16 : Math.max(3.5, nh * 0.55);
-    const r = nh > 60 ? 28 : Math.min(18, Math.max(3, nh * 0.58));
+    const ear = nh > 30 ? 16 : Math.min(16, nh * 0.55);
+    const r = nh > 60 ? 28 : Math.min(18, nh * 0.58);
     const yBot = Math.max(ear, nh - r);
     const d = `M ${left - ear} 0 Q ${left} 0 ${left} ${ear} L ${left} ${yBot} Q ${left} ${nh} ${left + r} ${nh} L ${right - r} ${nh} Q ${right} ${nh} ${right} ${yBot} L ${right} ${ear} Q ${right} 0 ${right + ear} 0 Z`;
     bgPath.setAttribute("d", d);
@@ -239,6 +248,8 @@
     shell.style.height = `${nh.toFixed(1)}px`;
     shell.style.borderBottomLeftRadius = `${r.toFixed(1)}px`;
     shell.style.borderBottomRightRadius = `${r.toFixed(1)}px`;
+    shell.style.opacity = nh < 10 ? Math.min(1, nh / 10).toFixed(3) : "1";
+    shell.style.visibility = "visible";
   }
 
   function syncVisibleLayers() {

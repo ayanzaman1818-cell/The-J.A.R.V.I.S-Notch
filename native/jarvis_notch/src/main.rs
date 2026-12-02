@@ -75,8 +75,8 @@ struct NotchBounds {
 impl Default for NotchBounds {
     fn default() -> Self {
         Self {
-            w: 96.0,
-            h: 7.0,
+            w: 64.0,
+            h: 0.0,
             expanded: false,
             pinned: false,
         }
@@ -252,8 +252,8 @@ fn main() {
         })
         .unwrap_or((0.0, 0.0, 1920.0, 1.0));
 
-    let init_w = 136.0;
-    let init_h = 16.0;
+    let init_w = 116.0;
+    let init_h = 4.0;
     let virtual_x = mon_x + (mon_w - CANVAS_W) * 0.5;
     let win_x = mon_x + (mon_w - init_w) * 0.5;
     let win_y = mon_y;
@@ -386,7 +386,7 @@ fn main() {
                         };
                         let ear = if h > 30.0 { 22.0 } else { 14.0 };
                         let nw = (w + ear * 2.0).clamp(116.0, CANVAS_W);
-                        let nh = (h + 6.0).clamp(10.0, CANVAS_H);
+                        let nh = if h <= 0.5 { 4.0 } else { (h + 6.0).clamp(10.0, CANVAS_H) };
                         // Expand OS window immediately; when shrinking, wait until smooth CSS/SVG collapse finishes!
                         if w >= prev_w - 1.0 && h >= prev_h - 1.0 {
                             let _ = proxy_ipc.send_event(UserEvent::ResizeWindow { w: nw, h: nh });
@@ -394,11 +394,11 @@ fn main() {
                             let p_res = proxy_ipc.clone();
                             let b_chk = Arc::clone(&bounds_ipc);
                             thread::spawn(move || {
-                                thread::sleep(Duration::from_millis(540));
+                                thread::sleep(Duration::from_millis(560));
                                 if let Ok(cur) = b_chk.lock() {
                                     let ce = if cur.h > 30.0 { 22.0 } else { 14.0 };
                                     let cw = (cur.w + ce * 2.0).clamp(116.0, CANVAS_W);
-                                    let ch = (cur.h + 6.0).clamp(10.0, CANVAS_H);
+                                    let ch = if cur.h <= 0.5 { 4.0 } else { (cur.h + 6.0).clamp(10.0, CANVAS_H) };
                                     let _ = p_res.send_event(UserEvent::ResizeWindow { w: cw, h: ch });
                                 }
                             });
