@@ -112,6 +112,10 @@ class _RustNotchRuntime:
         self._gsmtc_meta: dict[str, str] = {"track": "", "source": "", "source_app": ""}
         self._gsmtc_meta_ts = 0.0
         self._gsmtc_meta_inflight = False
+        self._gsmtc_ignored = False
+        self._gsmtc_playing = False
+        self._prev_tl_playing = False
+        self._youtube_tab_open = False
 
         # Clipboard history (last 8 unique snippets)
         self._clipboard_items: list[str] = []
@@ -186,10 +190,63 @@ class _RustNotchRuntime:
         name = app_str.split("!")[0].split(".")[-1] if app_str else "Media"
         return (name or "Media"), "spotify"
 
-    def _poll_gsmtc_meta_async(self) -> None:
-        """Read Title, Artist, SourceApp, and Thumbnail straight from Windows GSMTC (all players & background tabs)."""
+    @staticmethod
+    def _is_ignored_video_session(
+        app_str: str,
+        title: str,
+        album: str,
+        playback_type: str,
+        *,
+        has_music_tab: bool,
+        has_youtube_tab: bool,
+    ) -> bool:
+        """Return True for YouTube videos, YouTube Shorts, and non-music browser videos."""
+        al = (app_str or "").lower()
+        tl = (title or "").lower()
+        pt = (playback_type or "").lower()
+
+        # Dedicated music apps are always allowed
+        if any(
+            m in al
+            for m in (
+                "spotify",
+                "applemusic",
+                "apple music",
+                "itunes",
+                "youtube music",
+                "music.youtube",
+                "soundcloud",
+                "tidal",
+                "deezer",
+                "amazon music",
+                "musicbee",
+                "foobar",
+                "aimp",
+                "winamp",
+            )
+        ):
+            return False
+
+        # Dedicated YouTube app / PWA (not YouTube Music) is video, not music
+        if "youtube" in al and "music" not in al:
+            return True
+
+        # Browser sessions (Chrome, Edge, Brave, Firefox, Opera, Vivaldi, Arc)
+        is_browser = any(b in al for b in ("chrome", "msedge", "edge", "brave", "firefox", "opera", "vivaldi", "arc"))
+        if is_browser:
+            if has_music_tab:
+                return False
+            if pt == "video" or has_youtube_tab or "#shorts" in tl or " - youtube" in tl:
+                return True
+            # Regular YouTube / web videos lack a music AlbumTitle (unlike YouTube Music / Spotify Web)
+            if not (album or "").strip():
+                return True
+        return pt == "video"
+
+    def _poll_gsmtc_meta_async(self, *, force: bool = False) -> None:
+        """Read Title, Artist, Album, PlaybackType, SourceApp, and Thumbnail from Windows GSMTC."""
         now = time.time()
-        if self._gsmtc_meta_inflight or (now - self._gsmtc_meta_ts) < 2.2:
+        if self._gsmtc_meta_inflight or (not force and (now - self._gsmtc_meta_ts) < 2.2):
             return
         self._gsmtc_meta_inflight = True
         self._gsmtc_meta_ts = now
@@ -210,9 +267,16 @@ class _RustNotchRuntime:
                     "[Windows.Storage.Streams.IRandomAccessStreamWithContentType,Windows.Storage.Streams,ContentType=WindowsRuntime] | Out-Null; "
                     "$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) "
                     "([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]); "
-                    "$s = $mgr.GetCurrentSession(); "
-                    "if (-not $s) { $all = $mgr.GetSessions(); if ($all -and $all.Count -gt 0) { $s = $all[0] } }; "
+                    "$s = $null; "
+                    "$all = $mgr.GetSessions(); "
+                    "if ($all) { foreach ($cand in $all) { "
+                    "$pi = $cand.GetPlaybackInfo(); $aid = ([string]$cand.SourceAppUserModelId).ToLower(); "
+                    "if ($pi -and ([string]$pi.PlaybackStatus -eq 'Playing') -and ($aid -match 'spotify|apple|itunes|music|tidal|deezer|foobar|aimp')) { $s = $cand; break } "
+                    "} }; "
+                    "if (-not $s) { $s = $mgr.GetCurrentSession() }; "
+                    "if (-not $s -and $all -and $all.Count -gt 0) { $s = $all[0] }; "
                     "if ($s) { "
+                    "$pi = $s.GetPlaybackInfo(); "
                     "$mp = Await ($s.TryGetMediaPropertiesAsync()) "
                     "([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]); "
                     "$b64 = ''; "
@@ -224,7 +288,9 @@ class _RustNotchRuntime:
                     "$ms = New-Object System.IO.MemoryStream; $net.CopyTo($ms); "
                     "$b64 = [Convert]::ToBase64String($ms.ToArray()) "
                     "}; "
-                    "$obj = @{ title = [string]$mp.Title; artist = [string]$mp.Artist; app = [string]$s.SourceAppUserModelId; thumb = $b64 }; "
+                    "$obj = @{ title = [string]$mp.Title; artist = [string]$mp.Artist; album = [string]$mp.AlbumTitle; "
+                    "ptype = [string]$mp.PlaybackType; playing = ([string]$pi.PlaybackStatus -eq 'Playing'); "
+                    "app = [string]$s.SourceAppUserModelId; thumb = $b64 }; "
                     "Write-Output ($obj | ConvertTo-Json -Compress) "
                     "}"
                 )
@@ -241,7 +307,26 @@ class _RustNotchRuntime:
                     data = json.loads(out)
                     title = str(data.get("title") or "").strip()
                     artist = str(data.get("artist") or "").strip()
+                    album = str(data.get("album") or "").strip()
+                    ptype = str(data.get("ptype") or "").strip()
+                    is_playing = bool(data.get("playing"))
                     app = str(data.get("app") or "").strip()
+                    has_music_tab = bool(
+                        self._media_cache.get("playing")
+                        and self._media_cache.get("source_app") in ("youtube_music", "soundcloud", "apple_music", "spotify")
+                    )
+                    ignored = self._is_ignored_video_session(
+                        app,
+                        title,
+                        album,
+                        ptype,
+                        has_music_tab=has_music_tab,
+                        has_youtube_tab=self._youtube_tab_open,
+                    )
+                    self._gsmtc_ignored = ignored
+                    self._gsmtc_playing = is_playing and not ignored
+                    if ignored:
+                        return
                     track = (
                         f"{artist} - {title}"
                         if (artist and title and artist.lower() not in title.lower())
@@ -406,6 +491,7 @@ class _RustNotchRuntime:
             spotify_titles: list[str] = []
             apple_titles: list[str] = []
             browser_items: list[tuple[str, str, str]] = []
+            youtube_video_open = [False]
             cls_buf = ctypes.create_unicode_buffer(128)
 
             def _cb(hwnd: int, _lp: int) -> bool:
@@ -451,7 +537,6 @@ class _RustNotchRuntime:
                         spotify_titles.insert(0, title)
                     elif user32.IsWindowVisible(hwnd) and (
                         "youtube music" in t_low
-                        or " - youtube" in t_low
                         or "soundcloud" in t_low
                         or "apple music" in t_low
                     ):
@@ -459,13 +544,10 @@ class _RustNotchRuntime:
                             lbl, aid = "Apple Music", "apple_music"
                         elif "youtube music" in t_low:
                             lbl, aid = "YouTube Music", "youtube_music"
-                        elif "soundcloud" in t_low:
-                            lbl, aid = "SoundCloud", "soundcloud"
                         else:
-                            lbl, aid = "YouTube", "youtube"
+                            lbl, aid = "SoundCloud", "soundcloud"
                         cleaned = (
                             title.replace(" - YouTube Music", "")
-                            .replace(" - YouTube", "")
                             .replace(" - Apple Music", "")
                             .replace(" - SoundCloud", "")
                             .replace(" - Google Chrome", "")
@@ -473,9 +555,12 @@ class _RustNotchRuntime:
                             .strip()
                         )
                         browser_items.append((cleaned, lbl, aid))
+                    elif user32.IsWindowVisible(hwnd) and " - youtube" in t_low and "youtube music" not in t_low:
+                        youtube_video_open[0] = True
                 return True
 
             user32.EnumWindows(WNDENUMPROC(_cb), 0)
+            self._youtube_tab_open = youtube_video_open[0]
 
             for st in spotify_titles:
                 if st != "PAUSED":
@@ -761,7 +846,18 @@ class _RustNotchRuntime:
         self._timeline.trigger_poll_async(force=False)
         pos_s, dur_s, tl_playing = self._timeline.current_position()
         media = self._query_now_playing_fast()
-        playing = bool(media.get("playing")) or bool(tl_playing)
+        fast_playing = bool(media.get("playing"))
+        tl_just_started = bool(tl_playing) and not self._prev_tl_playing
+        self._prev_tl_playing = bool(tl_playing)
+
+        # If only GSMTC reports playback (no Spotify/Apple/YTM/SoundCloud window matched),
+        # verify via GSMTC metadata first so YouTube videos & Shorts never trigger the music notch.
+        if tl_playing and not fast_playing:
+            self._poll_gsmtc_meta_async(force=tl_just_started)
+        elif not tl_playing and not fast_playing:
+            self._gsmtc_playing = False
+
+        playing = fast_playing or (bool(tl_playing) and self._gsmtc_playing and not self._gsmtc_ignored)
         track = str(media.get("track") or "")
         source = str(media.get("source") or "")
         source_app = str(media.get("source_app") or "")
@@ -774,8 +870,11 @@ class _RustNotchRuntime:
                 track = self._gsmtc_meta["track"]
                 source = source or self._gsmtc_meta.get("source", "")
                 source_app = source_app or self._gsmtc_meta.get("source_app", "")
-        paused_grace = (not playing) and (time.time() - self._last_playing_ts < 20.0) and bool(
-            track or self._gsmtc_meta.get("track")
+        paused_grace = (
+            (not playing)
+            and (not self._gsmtc_ignored)
+            and (time.time() - self._last_playing_ts < 20.0)
+            and bool(track or self._gsmtc_meta.get("track"))
         )
         if paused_grace and not track:
             track = self._gsmtc_meta.get("track", "")
