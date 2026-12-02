@@ -8,7 +8,7 @@
   const SIZES = {
     tucked: [64, 0],
     idle: [64, 0],
-    hover: [176, 22],
+    hover: [132, 16],
     idle_dictate: [256, 30],
     idle_privacy: [122, 18],
     idle_lock: [134, 24],
