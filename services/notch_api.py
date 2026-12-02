@@ -132,11 +132,12 @@ class _RustNotchRuntime:
         self._event_ts: float = 0.0
 
         # Voice Orb Recording State
+        from services.voiceos import NativeMicRecorder
+
         self._voice_recording = False
         self._voice_status = "Ready"
         self._voice_last_text = ""
-        self._voice_frames: list[bytes] = []
-        self._voice_stream: Any = None
+        self._voice_rec = NativeMicRecorder("jarvis_orb")
 
         # Native VoiceOS Global Dictation & In-Place Rewrite State
         self._dictate_recording = False
@@ -145,8 +146,7 @@ class _RustNotchRuntime:
         self._dictate_preview = ""
         self._dictate_done_until = 0.0
         self._dictate_selected = ""
-        self._dictate_frames: list[bytes] = []
-        self._dictate_stream: Any = None
+        self._dictate_rec = NativeMicRecorder("jarvis_dictate")
 
     # ------------------------------------------------------------------
     # Model Switcher
@@ -1171,20 +1171,9 @@ class _RustNotchRuntime:
         """Toggle microphone capture for Voice Cloud Orb; transcribes & asks JARVIS on stop."""
         if not self._voice_recording:
             try:
-                import sounddevice as sd
-
-                self._voice_frames = []
+                self._voice_rec.start()
                 self._voice_recording = True
                 self._voice_status = "Listening..."
-
-                def _cb(indata: Any, _frames: int, _t: Any, _status: Any) -> None:
-                    if self._voice_recording:
-                        self._voice_frames.append(bytes(indata))
-
-                self._voice_stream = sd.RawInputStream(
-                    samplerate=16000, channels=1, dtype="int16", callback=_cb
-                )
-                self._voice_stream.start()
                 return {"recording": True, "status": "Listening..."}
             except Exception as exc:
                 self._voice_recording = False
@@ -1194,28 +1183,18 @@ class _RustNotchRuntime:
             self._voice_recording = False
             self._voice_status = "Thinking..."
             try:
-                if self._voice_stream is not None:
-                    self._voice_stream.stop()
-                    self._voice_stream.close()
-                    self._voice_stream = None
-            except Exception:
-                pass
-            pcm = b"".join(self._voice_frames)
-            self._voice_frames = []
+                wav_bytes, _dur = self._voice_rec.stop()
+            except Exception as exc:
+                self._voice_status = f"Mic error: {exc}"
+                return {"recording": False, "status": self._voice_status}
 
             def _process() -> None:
                 try:
-                    import io
-                    import wave
                     from services import voiceos as voiceos_svc
 
-                    buf = io.BytesIO()
-                    with wave.open(buf, "wb") as wf:
-                        wf.setnchannels(1)
-                        wf.setsampwidth(2)
-                        wf.setframerate(16000)
-                        wf.writeframes(pcm)
-                    wav_bytes = buf.getvalue()
+                    if not wav_bytes:
+                        self._voice_status = "Didn't catch that, Sir."
+                        return
                     coro = voiceos_svc.transcribe_fast(wav_bytes)
                     if self._loop and self._loop.is_running():
                         text = asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout=25.0)
@@ -1246,26 +1225,16 @@ class _RustNotchRuntime:
         if self._dictate_recording:
             return {"active": True, "phase": self._dictate_phase, "mode": self._dictate_mode}
         try:
-            import sounddevice as sd
             from services import voiceos as voiceos_svc
 
             # Silently probe if user has highlighted text to rewrite in-place
             selected = voiceos_svc.capture_selected_text()
             self._dictate_selected = selected
             self._dictate_mode = "rewrite" if selected else "dictate"
-            self._dictate_frames = []
+            self._dictate_rec.start()
             self._dictate_recording = True
             self._dictate_phase = "listening"
             self._dictate_preview = "Rewrite selection..." if selected else "Listening..."
-
-            def _cb(indata: Any, _frames: int, _t: Any, _status: Any) -> None:
-                if self._dictate_recording:
-                    self._dictate_frames.append(bytes(indata))
-
-            self._dictate_stream = sd.RawInputStream(
-                samplerate=16000, channels=1, dtype="int16", callback=_cb
-            )
-            self._dictate_stream.start()
             return {"active": True, "phase": "listening", "mode": self._dictate_mode}
         except Exception as exc:
             self._dictate_recording = False
@@ -1280,14 +1249,7 @@ class _RustNotchRuntime:
         self._dictate_phase = "idle"
         self._dictate_preview = ""
         self._dictate_selected = ""
-        self._dictate_frames = []
-        try:
-            if self._dictate_stream is not None:
-                self._dictate_stream.stop()
-                self._dictate_stream.close()
-                self._dictate_stream = None
-        except Exception:
-            pass
+        self._dictate_rec.cancel()
         return {"active": False, "phase": "idle"}
 
     def stop_dictation(self) -> dict[str, Any]:
@@ -1295,21 +1257,19 @@ class _RustNotchRuntime:
         if not self._dictate_recording:
             return {"active": False, "phase": self._dictate_phase}
         self._dictate_recording = False
-        try:
-            if self._dictate_stream is not None:
-                self._dictate_stream.stop()
-                self._dictate_stream.close()
-                self._dictate_stream = None
-        except Exception:
-            pass
-        pcm = b"".join(self._dictate_frames)
         selected = self._dictate_selected
         mode = self._dictate_mode
-        self._dictate_frames = []
         self._dictate_selected = ""
+        try:
+            wav_bytes, dur = self._dictate_rec.stop()
+        except Exception as exc:
+            self._dictate_phase = "error"
+            self._dictate_preview = f"Mic error: {type(exc).__name__}"
+            self._dictate_done_until = time.time() + 1.8
+            return {"active": False, "phase": "error"}
 
-        # Ignore ultra-short accidental key taps (< 0.18s of 16kHz int16 = ~5760 bytes)
-        if len(pcm) < 5200:
+        # Ignore ultra-short accidental key taps (< 0.2s)
+        if dur < 0.20 or len(wav_bytes) < 4000:
             self._dictate_phase = "idle"
             self._dictate_preview = ""
             return {"active": False, "phase": "idle"}
@@ -1319,17 +1279,7 @@ class _RustNotchRuntime:
 
         def _process() -> None:
             try:
-                import io
-                import wave
                 from services import voiceos as voiceos_svc
-
-                buf = io.BytesIO()
-                with wave.open(buf, "wb") as wf:
-                    wf.setnchannels(1)
-                    wf.setsampwidth(2)
-                    wf.setframerate(16000)
-                    wf.writeframes(pcm)
-                wav_bytes = buf.getvalue()
 
                 def _run_coro(coro: Any, timeout: float = 20.0) -> Any:
                     if self._loop and self._loop.is_running():

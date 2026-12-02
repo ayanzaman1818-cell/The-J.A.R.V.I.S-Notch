@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import io
 import logging
 import os
+import queue
 import re
 import tempfile
 import threading
 import time
+import wave
 from typing import Any
 
 log = logging.getLogger("jarvis.voiceos")
@@ -41,6 +44,199 @@ _LOCAL_WHISPER_LOCK = threading.Lock()
 def needs_screen_context(transcript: str) -> bool:
     """Return True when a spoken Voice-to-Action command references what is currently on screen."""
     return bool(_SCREEN_CONTEXT_RE.search(transcript or ""))
+
+
+# ---------------------------------------------------------------------------
+# Zero-Dependency Windows Mic Recorder (sounddevice if installed -> Win32 winmm MCI)
+# ---------------------------------------------------------------------------
+class NativeMicRecorder:
+    """Thread-safe 16kHz mono 16-bit WAV microphone recorder with zero external dependencies on Windows."""
+
+    def __init__(self, alias: str = "jarvis_mic") -> None:
+        self._alias = re.sub(r"[^a-zA-Z0-9_]", "_", alias)
+        self._lock = threading.Lock()
+        self._recording = False
+        self._started_at = 0.0
+        # sounddevice backend
+        self._sd_stream: Any = None
+        self._sd_frames: list[bytes] = []
+        # Win32 winmm MCI backend (thread-affine worker)
+        self._mci_cmd_q: queue.Queue[tuple[str, queue.Queue[Any]]] | None = None
+        self._mci_thread: threading.Thread | None = None
+
+    def _ensure_mci_worker(self) -> queue.Queue[tuple[str, queue.Queue[Any]]]:
+        if self._mci_cmd_q is not None and self._mci_thread is not None and self._mci_thread.is_alive():
+            return self._mci_cmd_q
+        cmd_q: queue.Queue[tuple[str, queue.Queue[Any]]] = queue.Queue()
+        alias = self._alias
+
+        def _worker() -> None:
+            winmm = ctypes.windll.winmm
+
+            def _mci(cmd: str) -> None:
+                err = winmm.mciSendStringW(cmd, None, 0, None)
+                if err != 0:
+                    buf = ctypes.create_unicode_buffer(256)
+                    winmm.mciGetErrorStringW(err, buf, 256)
+                    raise RuntimeError(f"MCI {err}: {buf.value}")
+
+            is_open = False
+            while True:
+                action, reply_q = cmd_q.get()
+                try:
+                    if action == "start":
+                        if is_open:
+                            try:
+                                _mci(f"close {alias}")
+                            except Exception:
+                                pass
+                            is_open = False
+                        _mci(f"open new type waveaudio alias {alias}")
+                        is_open = True
+                        try:
+                            _mci(
+                                f"set {alias} time format ms bitspersample 16 "
+                                f"channels 1 samplespersec 16000 alignment 2 bytespersec 32000"
+                            )
+                        except Exception:
+                            pass
+                        _mci(f"record {alias}")
+                        reply_q.put((True, None))
+                    elif action == "stop":
+                        if not is_open:
+                            reply_q.put((True, b""))
+                            continue
+                        tmp_path = os.path.join(
+                            tempfile.gettempdir(), f"{alias}_{time.monotonic_ns()}.wav"
+                        )
+                        try:
+                            _mci(f"stop {alias}")
+                            _mci(f'save {alias} "{tmp_path}"')
+                            _mci(f"close {alias}")
+                            is_open = False
+                            raw = b""
+                            if os.path.isfile(tmp_path):
+                                with open(tmp_path, "rb") as fh:
+                                    raw = fh.read()
+                            reply_q.put((True, raw))
+                        finally:
+                            if os.path.exists(tmp_path):
+                                try:
+                                    os.unlink(tmp_path)
+                                except Exception:
+                                    pass
+                    elif action == "cancel":
+                        if is_open:
+                            try:
+                                _mci(f"stop {alias}")
+                            except Exception:
+                                pass
+                            try:
+                                _mci(f"close {alias}")
+                            except Exception:
+                                pass
+                            is_open = False
+                        reply_q.put((True, b""))
+                except Exception as exc:
+                    if is_open:
+                        try:
+                            _mci(f"close {alias}")
+                        except Exception:
+                            pass
+                        is_open = False
+                    reply_q.put((False, exc))
+
+        t = threading.Thread(target=_worker, name=f"jarvis-mci-{alias}", daemon=True)
+        t.start()
+        self._mci_cmd_q = cmd_q
+        self._mci_thread = t
+        return cmd_q
+
+    def start(self) -> None:
+        with self._lock:
+            if self._recording:
+                return
+            self._started_at = time.monotonic()
+            try:
+                import sounddevice as sd
+
+                self._sd_frames = []
+
+                def _cb(indata: Any, _frames: int, _t: Any, _status: Any) -> None:
+                    if self._recording:
+                        self._sd_frames.append(bytes(indata))
+
+                stream = sd.RawInputStream(samplerate=16000, channels=1, dtype="int16", callback=_cb)
+                self._recording = True
+                self._sd_stream = stream
+                stream.start()
+                return
+            except ImportError:
+                pass
+
+            if os.name != "nt":
+                raise RuntimeError("No microphone backend available (install sounddevice).")
+            q = self._ensure_mci_worker()
+            rq: queue.Queue[Any] = queue.Queue()
+            q.put(("start", rq))
+            ok, payload = rq.get(timeout=5.0)
+            if not ok:
+                raise payload
+            self._recording = True
+
+    def stop(self) -> tuple[bytes, float]:
+        """Stop recording and return (wav_bytes, duration_seconds)."""
+        with self._lock:
+            if not self._recording:
+                return b"", 0.0
+            self._recording = False
+            dur = max(0.0, time.monotonic() - self._started_at)
+            if self._sd_stream is not None:
+                try:
+                    self._sd_stream.stop()
+                    self._sd_stream.close()
+                except Exception:
+                    pass
+                self._sd_stream = None
+                pcm = b"".join(self._sd_frames)
+                self._sd_frames = []
+                if not pcm:
+                    return b"", dur
+                buf = io.BytesIO()
+                with wave.open(buf, "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(16000)
+                    wf.writeframes(pcm)
+                return buf.getvalue(), dur
+
+            if self._mci_cmd_q is not None:
+                rq: queue.Queue[Any] = queue.Queue()
+                self._mci_cmd_q.put(("stop", rq))
+                ok, payload = rq.get(timeout=5.0)
+                if not ok:
+                    raise payload
+                return (payload or b""), dur
+            return b"", dur
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._recording = False
+            if self._sd_stream is not None:
+                try:
+                    self._sd_stream.stop()
+                    self._sd_stream.close()
+                except Exception:
+                    pass
+                self._sd_stream = None
+                self._sd_frames = []
+            elif self._mci_cmd_q is not None:
+                try:
+                    rq: queue.Queue[Any] = queue.Queue()
+                    self._mci_cmd_q.put(("cancel", rq))
+                    rq.get(timeout=2.0)
+                except Exception:
+                    pass
 
 
 # ---------------------------------------------------------------------------
