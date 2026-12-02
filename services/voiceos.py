@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import io
+import json
 import logging
 import os
 import queue
@@ -18,6 +19,7 @@ import tempfile
 import threading
 import time
 import wave
+from pathlib import Path
 from typing import Any
 
 log = logging.getLogger("jarvis.voiceos")
@@ -457,25 +459,129 @@ async def _quick_llm_transform(system_prompt: str, user_content: str) -> str:
     return out
 
 
-async def polish_dictation(raw_text: str) -> str:
-    """Clean dictated speech (remove fillers/stutters, fix punctuation & self-corrections) into paste-ready text."""
+_STATE_LOCK = threading.Lock()
+_DEFAULT_SETTINGS: dict[str, Any] = {
+    "polish_style": "light",  # raw | light | pro | code
+    "duck_audio": True,
+    "screen_ctx": "auto",  # auto | on | off
+    "speak_reply": True,
+}
+
+
+def _state_file() -> Path:
+    p = Path(__file__).resolve().parent.parent / ".cache" / "voiceos_state.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def load_voiceos_state() -> dict[str, Any]:
+    with _STATE_LOCK:
+        p = _state_file()
+        data: dict[str, Any] = {}
+        if p.is_file():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                data = {}
+        settings = dict(_DEFAULT_SETTINGS)
+        if isinstance(data.get("settings"), dict):
+            for k in _DEFAULT_SETTINGS:
+                if k in data["settings"]:
+                    settings[k] = data["settings"][k]
+        history = data.get("history") if isinstance(data.get("history"), list) else []
+        return {"settings": settings, "history": history[:30]}
+
+
+def _save_voiceos_state(state: dict[str, Any]) -> None:
+    try:
+        _state_file().write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def update_voiceos_settings(**kwargs: Any) -> dict[str, Any]:
+    st = load_voiceos_state()
+    with _STATE_LOCK:
+        for k, v in kwargs.items():
+            if k == "polish_style" and v in ("raw", "light", "pro", "code"):
+                st["settings"][k] = v
+            elif k == "screen_ctx" and v in ("auto", "on", "off"):
+                st["settings"][k] = v
+            elif k in ("duck_audio", "speak_reply"):
+                st["settings"][k] = bool(v)
+        _save_voiceos_state(st)
+        return dict(st["settings"])
+
+
+def append_voiceos_history(text: str, *, mode: str = "dictate", style: str = "light") -> dict[str, Any] | None:
+    clean = (text or "").strip()
+    if not clean:
+        return None
+    st = load_voiceos_state()
+    entry = {
+        "id": int(time.time() * 1000),
+        "ts": time.strftime("%I:%M %p").lstrip("0"),
+        "mode": mode,
+        "style": style,
+        "text": clean[:2000],
+    }
+    with _STATE_LOCK:
+        hist = [h for h in st["history"] if h.get("text") != clean]
+        hist.insert(0, entry)
+        st["history"] = hist[:30]
+        _save_voiceos_state(st)
+    return entry
+
+
+def clear_voiceos_history() -> None:
+    st = load_voiceos_state()
+    with _STATE_LOCK:
+        st["history"] = []
+        _save_voiceos_state(st)
+
+
+def get_last_transcript() -> str:
+    st = load_voiceos_state()
+    hist = st.get("history") or []
+    return str(hist[0].get("text") or "") if hist else ""
+
+
+async def polish_dictation(raw_text: str, *, style: str = "light") -> str:
+    """Clean dictated speech according to VoiceOS polish style: raw | light | pro | code."""
     text = (raw_text or "").strip()
-    if not text:
-        return ""
+    if not text or style == "raw":
+        return text
     words = text.split()
-    # Fast-path tiny clean phrases with zero latency
-    if len(words) <= 3 and not _FILLER_RE.search(text):
+    # Fast-path tiny clean phrases in light mode with zero latency
+    if style == "light" and len(words) <= 3 and not _FILLER_RE.search(text):
         return text
 
-    prompt = (
-        "You are VoiceOS Dictation Cleaner. Rewrite the user's dictated speech into crisp, ready-to-paste text.\n"
-        "Rules:\n"
-        "- Remove filler words (um, uh, like, you know), false starts, and stutters.\n"
-        "- Apply self-corrections (e.g. 'at 3, actually 4' -> 'at 4').\n"
-        "- Fix grammar, capitalization, and natural punctuation.\n"
-        "- Preserve the user's exact meaning, voice, and technical terms.\n"
-        "- Output ONLY the cleaned text. No quotes, no explanations, no preamble."
-    )
+    prompts = {
+        "light": (
+            "You are VoiceOS Dictation Cleaner (Light style). Rewrite dictated speech into crisp, ready-to-paste text.\n"
+            "Rules:\n"
+            "- Remove filler words (um, uh, like, you know), false starts, and stutters.\n"
+            "- Apply self-corrections (e.g. 'at 3, actually 4' -> 'at 4').\n"
+            "- Fix grammar, capitalization, and natural punctuation.\n"
+            "- Preserve the user's exact casual tone and words.\n"
+            "- Output ONLY the cleaned text. No quotes, no preamble."
+        ),
+        "pro": (
+            "You are VoiceOS Dictation Polisher (Pro style). Turn dictated speech into crisp, polished, well-structured writing.\n"
+            "Rules:\n"
+            "- Remove all filler words, ramblings, and false starts; apply self-corrections.\n"
+            "- Make sentences clear, concise, and professional (ideal for Slack, email, or docs).\n"
+            "- Output ONLY the polished text. No quotes, no preamble."
+        ),
+        "code": (
+            "You are VoiceOS Developer Dictation (Code style). Clean technical/coding speech for IDE prompts, comments, or terminal input.\n"
+            "Rules:\n"
+            "- Preserve exact code identifiers, snake_case, camelCase, file paths, flags, and technical terms.\n"
+            "- Strip filler words and self-corrections; keep phrasing terse and developer-native.\n"
+            "- Output ONLY the final text. No quotes, no markdown fences, no preamble."
+        ),
+    }
+    prompt = prompts.get(style, prompts["light"])
     try:
         cleaned = await _quick_llm_transform(prompt, text)
         return cleaned or text

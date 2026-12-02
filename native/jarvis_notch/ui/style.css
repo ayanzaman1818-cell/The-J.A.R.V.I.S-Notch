@@ -1608,18 +1608,190 @@ html, body {
 .comp-send-btn.ready:hover { transform: scale(1.06); }
 .comp-send-btn:disabled { opacity: 0.4; transform: none; }
 
-/* ================= PAGE 4: VOICE CLOUD ORB ================= */
-.voice-body {
+/* ================= PAGE 4: NATIVE VOICEOS STUDIO ================= */
+.vos-panel {
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vos-hero-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.048);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.vos-mic-fab {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: none;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(168, 85, 247, 0.25));
+  color: #7dd3fc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.35);
+  transition: transform 140ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+.vos-mic-fab:hover { transform: scale(1.05); color: #fff; }
+.vos-mic-fab.recording {
+  background: linear-gradient(135deg, #38bdf8, #a855f7);
+  color: #07080b;
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.55);
+}
+.vos-hero-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.vos-hero-title { font-size: 12.5px; font-weight: 700; color: #f8fafc; }
+.vos-keys-row { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.vos-kbd {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.vos-hint { font-size: 10px; color: #94a3b8; margin-right: 4px; }
+.vos-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.06);
+  color: #94a3b8;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.vos-chip:hover { background: rgba(255, 255, 255, 0.12); color: #f8fafc; }
+.vos-chip.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.36);
+  color: #7dd3fc;
+}
+.vos-style-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.vos-bar-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+}
+.vos-styles { display: flex; gap: 5px; }
+.vos-style-btn {
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.vos-style-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.vos-style-btn.active { background: rgba(56, 189, 248, 0.22); color: #38bdf8; }
+.vos-last-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.vos-last-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.vos-last-acts { display: flex; gap: 6px; }
+.vos-last-txt {
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: #e2e8f0;
+  user-select: text;
+}
+.vos-agent-grid {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.vos-orb-col {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 #voice-orb { cursor: pointer; }
-.voice-status { font-size: 12.5px; font-weight: 600; color: #e2e8f0; }
-.voice-reply { font-size: 11px; color: #94a3b8; text-align: center; max-width: 360px; }
+.vos-agent-right {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.voice-status { font-size: 12.5px; font-weight: 700; color: #f8fafc; }
+.vos-agent-reply {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #cbd5e1;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  user-select: text;
+}
+.vos-agent-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.vos-hist-top { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
+.vos-hist-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 3px;
+}
+.vos-hist-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.vos-hist-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.vos-hist-txt { font-size: 11.5px; color: #f1f5f9; }
+.vos-hist-sub { font-size: 9.5px; color: #64748b; display: flex; align-items: center; gap: 6px; }
+.vos-hist-acts { display: flex; gap: 5px; flex-shrink: 0; }
 
 /* ================= PAGE 5: SUGGESTIONS & COMPOSIO HUB ================= */
 .hub-list {

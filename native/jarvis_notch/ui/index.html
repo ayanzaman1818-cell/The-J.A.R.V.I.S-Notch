@@ -555,18 +555,83 @@
           </form>
         </section>
 
-        <!-- PAGE 4: VOICE CLOUD ORB -->
+        <!-- PAGE 4: NATIVE VOICEOS STUDIO (Dictate | Agent | History) -->
         <section id="page-voice" class="page hidden">
           <div class="page-hdr">
             <button class="nav-pill icon-pill" data-nav="dashboard"><span class="btn-ico" data-ico="back"></span><span>Home</span></button>
-            <span class="page-title">J.A.R.V.I.S Voice</span>
+            <div class="seg-tabs" id="voice-tabs">
+              <button class="seg-btn active" data-vtab="0">Dictate</button>
+              <button class="seg-btn" data-vtab="1">Agent</button>
+              <button class="seg-btn" data-vtab="2">History</button>
+            </div>
             <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
           </div>
-          <div class="voice-body">
-            <canvas id="voice-orb" width="144" height="144"></canvas>
-            <div id="voice-status" class="voice-status">Click the orb or press Ctrl+Alt+Space to speak</div>
-            <div id="voice-reply" class="voice-reply ellipsis-2"></div>
-            <button id="btn-voice-toggle" class="pill-action cyan">Start Listening</button>
+
+          <!-- VoiceOS Tab 0: Global Dictation & In-Place Rewrite Controls -->
+          <div id="voice-tab-0" class="vos-panel">
+            <div class="vos-hero-card">
+              <button id="vos-dict-btn" class="vos-mic-fab" title="Start / Stop Hands-Free Dictation (Ctrl+Shift+D)">
+                <span class="btn-ico" data-ico="mic"></span>
+              </button>
+              <div class="vos-hero-info">
+                <div id="vos-dict-title" class="vos-hero-title">Hold Right Alt anywhere to dictate</div>
+                <div class="vos-keys-row">
+                  <span class="vos-kbd">Hold Right Alt</span><span class="vos-hint">Dictate / Rewrite selection</span>
+                  <span class="vos-kbd">Alt+Shift+Z</span><span class="vos-hint">Re-paste</span>
+                </div>
+              </div>
+              <button id="vos-duck-btn" class="vos-chip active" title="Auto-duck music volume while speaking">Duck Audio</button>
+            </div>
+
+            <div class="vos-style-bar">
+              <span class="vos-bar-lbl">Polish</span>
+              <div class="vos-styles" id="vos-styles">
+                <button class="vos-style-btn" data-style="raw" title="Verbatim speech, instant paste">Raw</button>
+                <button class="vos-style-btn active" data-style="light" title="Remove fillers & fix punctuation">Light</button>
+                <button class="vos-style-btn" data-style="pro" title="Polished email & Slack tone">Pro</button>
+                <button class="vos-style-btn" data-style="code" title="Preserve code identifiers & paths">Code</button>
+              </div>
+            </div>
+
+            <div class="vos-last-card">
+              <div class="vos-last-hdr">
+                <span class="vos-bar-lbl">Last Transcript</span>
+                <div class="vos-last-acts">
+                  <button id="vos-copy-last" class="pill-action sm">Copy</button>
+                  <button id="vos-paste-last" class="pill-action cyan sm">Paste Again</button>
+                </div>
+              </div>
+              <div id="vos-last-txt" class="vos-last-txt ellipsis-2">Hold Right Alt in any app to dictate or rewrite highlighted text.</div>
+            </div>
+          </div>
+
+          <!-- VoiceOS Tab 1: Voice-to-Action Agent (with Visual Screen Context) -->
+          <div id="voice-tab-1" class="vos-panel hidden">
+            <div class="vos-agent-grid">
+              <div class="vos-orb-col">
+                <canvas id="voice-orb" width="116" height="116"></canvas>
+                <button id="btn-voice-toggle" class="pill-action cyan sm">Start Listening</button>
+              </div>
+              <div class="vos-agent-right">
+                <div id="voice-status" class="voice-status ellipsis">Click orb or press Ctrl+Alt+Space</div>
+                <div id="voice-reply" class="vos-agent-reply">Ask anything — say "explain this" or "reply to this" to auto-attach your screen.</div>
+                <div class="vos-agent-controls">
+                  <button id="vos-sc-btn" class="vos-chip active" title="Cycle Screen Context: Auto -> Always -> Off">Screen: Auto</button>
+                  <button id="vos-tts-btn" class="vos-chip active" title="Speak J.A.R.V.I.S replies aloud">Voice Reply: On</button>
+                  <button id="vos-agent-copy" class="pill-action sm">Copy</button>
+                  <button id="vos-agent-paste" class="pill-action sm">Paste</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- VoiceOS Tab 2: Persisted Dictation & Agent History -->
+          <div id="voice-tab-2" class="vos-panel hidden">
+            <div class="vos-hist-top">
+              <span id="vos-hist-count" class="vos-bar-lbl">0 transcripts</span>
+              <button id="vos-hist-clear" class="pill-action sm">Clear History</button>
+            </div>
+            <div id="vos-hist-list" class="vos-hist-list"></div>
           </div>
         </section>
 

@@ -140,6 +140,8 @@ class _RustNotchRuntime:
         self._voice_rec = NativeMicRecorder("jarvis_orb")
 
         # Native VoiceOS Global Dictation & In-Place Rewrite State
+        from services.voiceos import load_voiceos_state
+
         self._dictate_recording = False
         self._dictate_phase = "idle"  # idle | listening | polishing | done | error
         self._dictate_mode = "dictate"  # dictate | rewrite
@@ -147,6 +149,7 @@ class _RustNotchRuntime:
         self._dictate_done_until = 0.0
         self._dictate_selected = ""
         self._dictate_rec = NativeMicRecorder("jarvis_dictate")
+        self._voiceos_cache: dict[str, Any] = load_voiceos_state()
 
     # ------------------------------------------------------------------
     # Model Switcher
@@ -1105,6 +1108,10 @@ class _RustNotchRuntime:
                 "mode": self._dictate_mode,
                 "preview": self._dictate_preview,
             },
+            "voiceos": {
+                "settings": self._voiceos_cache.get("settings") or {},
+                "history": (self._voiceos_cache.get("history") or [])[:20],
+            },
             "toast_title": self._toast_title,
             "toast_body": self._toast_body,
             "toast_source": self._toast_source,
@@ -1204,13 +1211,22 @@ class _RustNotchRuntime:
                     if not text:
                         self._voice_status = "Didn't catch that, Sir."
                         return
-                    use_screen = voiceos_svc.needs_screen_context(text)
+                    st = (self._voiceos_cache or {}).get("settings") or {}
+                    sc_mode = str(st.get("screen_ctx") or "auto")
+                    use_screen = (
+                        True
+                        if sc_mode == "on"
+                        else (False if sc_mode == "off" else voiceos_svc.needs_screen_context(text))
+                    )
+                    speak_out = bool(st.get("speak_reply", True))
                     self._voice_status = (
                         f"Screen + Heard: {text[:36]}" if use_screen else f"Heard: {text[:45]}"
                     )
-                    reply = self.run_chat_sync(text, with_screen=use_screen, speak_reply=True)
+                    reply = self.run_chat_sync(text, with_screen=use_screen, speak_reply=speak_out)
                     self._voice_last_text = reply
                     self._voice_status = "Ready"
+                    voiceos_svc.append_voiceos_history(text, mode="agent", style="agent")
+                    self._voiceos_cache = voiceos_svc.load_voiceos_state()
                 except Exception as exc:
                     self._voice_status = f"Voice error: {exc}"
 
@@ -1292,15 +1308,20 @@ class _RustNotchRuntime:
                     self._dictate_preview = ""
                     return
 
+                style = str(((self._voiceos_cache or {}).get("settings") or {}).get("polish_style") or "light")
                 if mode == "rewrite" and selected:
                     final_text = str(
                         _run_coro(voiceos_svc.rewrite_selected_text(selected, raw_text), 15.0) or ""
                     ).strip()
                 else:
-                    final_text = str(_run_coro(voiceos_svc.polish_dictation(raw_text), 15.0) or "").strip()
+                    final_text = str(
+                        _run_coro(voiceos_svc.polish_dictation(raw_text, style=style), 15.0) or ""
+                    ).strip()
 
                 if final_text:
                     voiceos_svc.inject_text_at_cursor(final_text)
+                    voiceos_svc.append_voiceos_history(final_text, mode=mode, style=style)
+                    self._voiceos_cache = voiceos_svc.load_voiceos_state()
                     self._dictate_phase = "done"
                     self._dictate_preview = final_text.replace("\n", " ")[:44]
                     self._dictate_done_until = time.time() + 1.65
@@ -1491,6 +1512,31 @@ class _RustNotchRuntime:
                 elif self.path == "/dictate-cancel":
                     res = runtime.cancel_dictation()
                     self._send_json(200, res)
+                elif self.path == "/voiceos-settings":
+                    from services import voiceos as voiceos_svc
+
+                    updated = voiceos_svc.update_voiceos_settings(**data)
+                    runtime._voiceos_cache = voiceos_svc.load_voiceos_state()
+                    self._send_json(200, {"settings": updated})
+                elif self.path == "/voiceos-paste-last":
+                    from services import voiceos as voiceos_svc
+
+                    txt = str(data.get("text") or "").strip() or voiceos_svc.get_last_transcript()
+                    ok = False
+                    if txt:
+                        ok = voiceos_svc.inject_text_at_cursor(txt)
+                        if ok:
+                            runtime._dictate_mode = "dictate"
+                            runtime._dictate_phase = "done"
+                            runtime._dictate_preview = txt.replace("\n", " ")[:44]
+                            runtime._dictate_done_until = time.time() + 1.5
+                    self._send_json(200, {"ok": ok, "text": txt})
+                elif self.path == "/voiceos-clear-history":
+                    from services import voiceos as voiceos_svc
+
+                    voiceos_svc.clear_voiceos_history()
+                    runtime._voiceos_cache = voiceos_svc.load_voiceos_state()
+                    self._send_json(200, {"ok": True})
                 elif self.path == "/notify":
                     title = str(data.get("title") or "J.A.R.V.I.S").strip()[:80]
                     body = str(data.get("body") or "").strip()[:300]

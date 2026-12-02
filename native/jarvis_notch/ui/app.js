@@ -37,7 +37,7 @@
     suggestions: [504, 480],
     chat: [568, 348],
     chat_active: [568, 476],
-    voice: [456, 288],
+    voice: [528, 296],
   };
 
   const EXPANDED = new Set([
@@ -127,6 +127,10 @@
   let chatBusy = false;
   let activeToolTab = 0;
   let activeHubTab = 0;
+  let activeVoiceTab = 0;
+  let voiceosSettings = { polish_style: "light", duck_audio: true, screen_ctx: "auto", speak_reply: true };
+  let preDictVol = null;
+  let lastVosHistSig = "";
   let smartStackIdx = Math.max(0, Math.min(3, Number(localStorage.getItem("jarvis_ss_idx") || 0)));
   let lastSsWheel = 0;
   let wheelVals = [0, 15, 0];
@@ -631,47 +635,78 @@
     requestAnimationFrame(animLoop);
   }
 
+  function duckAudioForDictation() {
+    if (voiceosSettings.duck_audio !== false && !hw.muted && hw.vol > 0.08 && preDictVol === null) {
+      preDictVol = hw.vol;
+      ipc({ cmd: "set_volume", val: 0.04 });
+    }
+  }
+  function restoreAudioAfterDictation() {
+    if (preDictVol !== null) {
+      const restore = preDictVol;
+      preDictVol = null;
+      ipc({ cmd: "set_volume", val: restore });
+    }
+  }
+  function startNativeDictation() {
+    dictLocalActive = true;
+    dictLocalPhase = "listening";
+    dictLocalMode = "dictate";
+    duckAudioForDictation();
+    apiPost("/dictate-start").then((res) => {
+      if (res && res.mode) dictLocalMode = res.mode;
+      pollBackend();
+    });
+  }
+  function stopNativeDictation() {
+    dictLocalActive = false;
+    dictLocalPhase = "polishing";
+    restoreAudioAfterDictation();
+    apiPost("/dictate-stop").then(() => pollBackend());
+  }
+  function cancelNativeDictation() {
+    dictLocalActive = false;
+    dictLocalPhase = "idle";
+    restoreAudioAfterDictation();
+    apiPost("/dictate-cancel").then(() => pollBackend());
+  }
+  function selectVoiceTab(idx) {
+    activeVoiceTab = idx;
+    document.querySelectorAll("#voice-tabs .seg-btn").forEach((b) =>
+      b.classList.toggle("active", Number(b.dataset.vtab) === idx)
+    );
+    for (let i = 0; i < 3; i++) {
+      const el = document.getElementById(`voice-tab-${i}`);
+      if (el) el.classList.toggle("hidden", i !== idx);
+    }
+  }
+
   // ================= 60FPS RUST TELEMETRY RECEIVER =================
   window.__jarvisTick = (d) => {
     hw = d;
     const nowMs = Date.now();
 
-    // Native VoiceOS Global Hold-to-Dictate (Right Alt) & Hands-Free Toggle (Ctrl+Shift+D)
+    // Native VoiceOS Global Hold-to-Dictate (Right Alt), Hands-Free Toggle (Ctrl+Shift+D), & Re-paste (Alt+Shift+Z)
     const holdNow = Boolean(d.dictHold);
     if (holdNow && !prevDictHold) {
-      dictLocalActive = true;
-      dictLocalPhase = "listening";
-      dictLocalMode = "dictate";
-      apiPost("/dictate-start").then((res) => {
-        if (res && res.mode) dictLocalMode = res.mode;
-        pollBackend();
-      });
+      startNativeDictation();
     } else if (!holdNow && prevDictHold && dictLocalActive) {
-      dictLocalActive = false;
-      dictLocalPhase = "polishing";
-      apiPost("/dictate-stop").then(() => pollBackend());
+      stopNativeDictation();
     }
     prevDictHold = holdNow;
 
     if (d.hkDictToggle) {
       if (dictLocalActive || (be && be.dictate && be.dictate.phase === "listening")) {
-        dictLocalActive = false;
-        dictLocalPhase = "polishing";
-        apiPost("/dictate-stop").then(() => pollBackend());
+        stopNativeDictation();
       } else {
-        dictLocalActive = true;
-        dictLocalPhase = "listening";
-        dictLocalMode = "dictate";
-        apiPost("/dictate-start").then((res) => {
-          if (res && res.mode) dictLocalMode = res.mode;
-          pollBackend();
-        });
+        startNativeDictation();
       }
     }
+    if (d.hkRepaste) {
+      apiPost("/voiceos-paste-last").then(() => pollBackend());
+    }
     if (d.hkEsc && (dictLocalActive || (be && be.dictate && be.dictate.phase === "listening"))) {
-      dictLocalActive = false;
-      dictLocalPhase = "idle";
-      apiPost("/dictate-cancel").then(() => pollBackend());
+      cancelNativeDictation();
     }
 
     // Hotkeys
@@ -681,7 +716,10 @@
     }
     if (d.hkVoice) {
       if (state === "voice") setState("idle", 340);
-      else setState("voice", 360);
+      else {
+        selectVoiceTab(1);
+        setState("voice", 360);
+      }
     }
     if (d.hkEsc && EXPANDED.has(state) && state !== "timer_done") {
       setState("idle", 300);
@@ -1046,11 +1084,43 @@
     // Suggestions & Composio Hub
     renderHub(be.suggestions || [], be.composio || []);
 
-    // Voice Orb status
+    // Voice Orb & Native VoiceOS Studio sync
     if (be.voice) {
       document.getElementById("voice-status").textContent = be.voice.status || "Ready";
-      document.getElementById("voice-reply").textContent = be.voice.last_text || "";
+      if (be.voice.last_text) document.getElementById("voice-reply").textContent = be.voice.last_text;
       document.getElementById("btn-voice-toggle").textContent = be.voice.recording ? "Stop & Send" : "Start Listening";
+    }
+    if (be.voiceos) {
+      const vs = be.voiceos.settings || {};
+      voiceosSettings = { ...voiceosSettings, ...vs };
+      const curStyle = voiceosSettings.polish_style || "light";
+      document.querySelectorAll("#vos-styles .vos-style-btn").forEach((b) =>
+        b.classList.toggle("active", b.dataset.style === curStyle)
+      );
+      const duckBtn = document.getElementById("vos-duck-btn");
+      if (duckBtn) duckBtn.classList.toggle("active", voiceosSettings.duck_audio !== false);
+      const scBtn = document.getElementById("vos-sc-btn");
+      if (scBtn) {
+        const sc = voiceosSettings.screen_ctx || "auto";
+        scBtn.textContent = sc === "on" ? "Screen: Always" : (sc === "off" ? "Screen: Off" : "Screen: Auto");
+        scBtn.classList.toggle("active", sc !== "off");
+      }
+      const ttsBtn = document.getElementById("vos-tts-btn");
+      if (ttsBtn) {
+        const on = voiceosSettings.speak_reply !== false;
+        ttsBtn.textContent = on ? "Voice Reply: On" : "Voice Reply: Off";
+        ttsBtn.classList.toggle("active", on);
+      }
+      const dictFab = document.getElementById("vos-dict-btn");
+      const dictTitle = document.getElementById("vos-dict-title");
+      const isRec = Boolean(dictLocalActive || (be.dictate && be.dictate.phase === "listening"));
+      if (dictFab) dictFab.classList.toggle("recording", isRec);
+      if (dictTitle) {
+        dictTitle.textContent = isRec
+          ? ((be.dictate && be.dictate.mode === "rewrite") ? "Listening — speak rewrite instruction..." : "Listening — speak to dictate...")
+          : "Hold Right Alt anywhere to dictate";
+      }
+      renderVoiceOSHistory(be.voiceos.history || []);
     }
 
     // Live Notification Toast
@@ -1157,6 +1227,61 @@
         pollBackend();
       };
       list.appendChild(b);
+    }
+  }
+
+  function renderVoiceOSHistory(items) {
+    const lastTxt = document.getElementById("vos-last-txt");
+    if (lastTxt) {
+      lastTxt.textContent = items.length
+        ? items[0].text
+        : "Hold Right Alt in any app to dictate or rewrite highlighted text.";
+    }
+    const cnt = document.getElementById("vos-hist-count");
+    if (cnt) cnt.textContent = `${items.length} transcript${items.length === 1 ? "" : "s"}`;
+    const sig = JSON.stringify(items);
+    if (sig === lastVosHistSig) return;
+    lastVosHistSig = sig;
+    const list = document.getElementById("vos-hist-list");
+    if (!list) return;
+    if (!items.length) {
+      list.innerHTML = `<div class="shelf-empty" style="margin:auto"><div class="shelf-title">No transcripts yet</div><div class="shelf-sub">Hold Right Alt anywhere to dictate or rewrite highlighted text</div></div>`;
+      return;
+    }
+    list.innerHTML = "";
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "vos-hist-row";
+      const meta = document.createElement("div");
+      meta.className = "vos-hist-meta";
+      const txt = document.createElement("div");
+      txt.className = "vos-hist-txt ellipsis";
+      txt.textContent = (item.text || "").replace(/\s+/g, " ");
+      const sub = document.createElement("div");
+      sub.className = "vos-hist-sub";
+      sub.innerHTML = `<span>${escapeHtml(item.ts || "")}</span><span>·</span><span>${escapeHtml(item.mode || "dictate")}</span><span>·</span><span>${escapeHtml(item.style || "light")}</span>`;
+      meta.append(txt, sub);
+
+      const acts = document.createElement("div");
+      acts.className = "vos-hist-acts";
+      const bPaste = document.createElement("button");
+      bPaste.className = "pill-action cyan sm";
+      bPaste.textContent = "Paste";
+      bPaste.onclick = async () => {
+        setState("idle", 220);
+        setTimeout(() => apiPost("/voiceos-paste-last", { text: item.text }), 120);
+      };
+      const bCopy = document.createElement("button");
+      bCopy.className = "pill-action sm";
+      bCopy.textContent = "Copy";
+      bCopy.onclick = async () => {
+        await apiPost("/clipboard-copy", { text: item.text });
+        bCopy.textContent = "Copied";
+        setTimeout(() => (bCopy.textContent = "Copy"), 1000);
+      };
+      acts.append(bPaste, bCopy);
+      row.append(meta, acts);
+      list.appendChild(row);
     }
   }
 
@@ -1531,9 +1656,14 @@
   }
 
   function bindEvents() {
-    // Clicking any idle/hover pill expands into Dashboard
+    // Clicking any idle/hover pill expands into Dashboard (or VoiceOS Studio if clicking dictation pill)
     pillLayer.addEventListener("click", (e) => {
       if (e.target.closest("button")) return;
+      if (state === "idle_dictate") {
+        selectVoiceTab(0);
+        setState("voice", 360);
+        return;
+      }
       setState("dashboard", 360);
     });
     // Middle-click play/pause, right-click next track on idle pill
@@ -1618,6 +1748,11 @@
       setState("dashboard", 440);
     };
     document.getElementById("btn-open-chat").onclick = () => setState("chat", 480);
+    document.getElementById("btn-open-chat").oncontextmenu = (e) => {
+      e.preventDefault();
+      selectVoiceTab(0);
+      setState("voice", 440);
+    };
     document.getElementById("btn-open-tools").onclick = () => setState("tools", 480);
     document.getElementById("btn-open-hub").onclick = () => setState("suggestions", 480);
     document.getElementById("btn-pin").onclick = () => {
@@ -1801,7 +1936,63 @@
       sendChatMessage(val, ws);
     };
 
-    // Voice Orb
+    // Native VoiceOS Studio (Tabs, Dictate, Polish Styles, Auto-Duck, Agent Orb, History)
+    document.querySelectorAll("#voice-tabs .seg-btn").forEach((b) => {
+      b.onclick = () => selectVoiceTab(Number(b.dataset.vtab));
+    });
+    document.getElementById("vos-dict-btn").onclick = () => {
+      if (dictLocalActive || (be && be.dictate && be.dictate.phase === "listening")) {
+        stopNativeDictation();
+      } else {
+        startNativeDictation();
+      }
+    };
+    document.querySelectorAll("#vos-styles .vos-style-btn").forEach((b) => {
+      b.onclick = () => apiPost("/voiceos-settings", { polish_style: b.dataset.style }).then(pollBackend);
+    });
+    document.getElementById("vos-duck-btn").onclick = () => {
+      const next = voiceosSettings.duck_audio === false;
+      apiPost("/voiceos-settings", { duck_audio: next }).then(pollBackend);
+    };
+    document.getElementById("vos-copy-last").onclick = async () => {
+      const items = (be && be.voiceos && be.voiceos.history) || [];
+      if (!items.length) return;
+      await apiPost("/clipboard-copy", { text: items[0].text });
+      const b = document.getElementById("vos-copy-last");
+      b.textContent = "Copied!";
+      setTimeout(() => (b.textContent = "Copy"), 1000);
+    };
+    document.getElementById("vos-paste-last").onclick = () => {
+      setState("idle", 220);
+      setTimeout(() => apiPost("/voiceos-paste-last"), 120);
+    };
+    document.getElementById("vos-sc-btn").onclick = () => {
+      const order = ["auto", "on", "off"];
+      const cur = voiceosSettings.screen_ctx || "auto";
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      apiPost("/voiceos-settings", { screen_ctx: next }).then(pollBackend);
+    };
+    document.getElementById("vos-tts-btn").onclick = () => {
+      const next = voiceosSettings.speak_reply === false;
+      apiPost("/voiceos-settings", { speak_reply: next }).then(pollBackend);
+    };
+    document.getElementById("vos-agent-copy").onclick = async () => {
+      const txt = (be && be.voice && be.voice.last_text) || "";
+      if (!txt) return;
+      await apiPost("/clipboard-copy", { text: txt });
+      const b = document.getElementById("vos-agent-copy");
+      b.textContent = "Copied!";
+      setTimeout(() => (b.textContent = "Copy"), 1000);
+    };
+    document.getElementById("vos-agent-paste").onclick = () => {
+      const txt = (be && be.voice && be.voice.last_text) || "";
+      if (!txt) return;
+      setState("idle", 220);
+      setTimeout(() => apiPost("/voiceos-paste-last", { text: txt }), 120);
+    };
+    document.getElementById("vos-hist-clear").onclick = () =>
+      apiPost("/voiceos-clear-history").then(pollBackend);
+
     const toggleVoice = () => apiPost("/voice-toggle").then(pollBackend);
     document.getElementById("btn-voice-toggle").onclick = toggleVoice;
     document.getElementById("voice-orb").onclick = toggleVoice;
