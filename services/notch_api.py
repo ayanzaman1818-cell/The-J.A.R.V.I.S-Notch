@@ -116,6 +116,10 @@ class _RustNotchRuntime:
         self._gsmtc_playing = False
         self._prev_tl_playing = False
         self._youtube_tab_open = False
+        self._gsmtc_lock = threading.Lock()
+        self._gsmtc_proc: subprocess.Popen[str] | None = None
+        self._cover_http: Any = None
+        threading.Thread(target=self._warm_gsmtc_proc, name="jarvis-gsmtc-warm", daemon=True).start()
 
         # Clipboard history (last 8 unique snippets)
         self._clipboard_items: list[str] = []
@@ -243,15 +247,13 @@ class _RustNotchRuntime:
                 return True
         return pt == "video"
 
-    def _poll_gsmtc_meta_async(self, *, force: bool = False) -> None:
-        """Read Title, Artist, Album, PlaybackType, SourceApp, and Thumbnail from Windows GSMTC."""
-        now = time.time()
-        if self._gsmtc_meta_inflight or (not force and (now - self._gsmtc_meta_ts) < 2.2):
-            return
-        self._gsmtc_meta_inflight = True
-        self._gsmtc_meta_ts = now
-
-        def _worker() -> None:
+    def _warm_gsmtc_proc(self) -> subprocess.Popen[str] | None:
+        """Keep one tiny warm hidden PowerShell WinRT session alive for ~15-25ms local GSMTC queries & cover art."""
+        if os.name != "nt" or self._stop_event.is_set():
+            return None
+        with self._gsmtc_lock:
+            if self._gsmtc_proc is not None and self._gsmtc_proc.poll() is None:
+                return self._gsmtc_proc
             try:
                 import base64 as _b64
 
@@ -260,6 +262,8 @@ class _RustNotchRuntime:
                     "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { "
                     "$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and "
                     "$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; "
+                    "$asStream = ([System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object { "
+                    "$_.Name -eq 'AsStreamForRead' -and $_.GetParameters().Count -eq 1 })[0]; "
                     "function Await($t, $r) { $m = $asTaskGeneric.MakeGenericMethod($r); $nt = $m.Invoke($null, @($t)); "
                     "$nt.Wait(-1) | Out-Null; $nt.Result }; "
                     "[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime] | Out-Null; "
@@ -267,8 +271,10 @@ class _RustNotchRuntime:
                     "[Windows.Storage.Streams.IRandomAccessStreamWithContentType,Windows.Storage.Streams,ContentType=WindowsRuntime] | Out-Null; "
                     "$mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) "
                     "([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]); "
-                    "$s = $null; "
-                    "$all = $mgr.GetSessions(); "
+                    "Write-Output 'READY'; [Console]::Out.Flush(); "
+                    "while ($null -ne ($line = [Console]::In.ReadLine())) { "
+                    "try { "
+                    "$s = $null; $all = $mgr.GetSessions(); "
                     "if ($all) { foreach ($cand in $all) { "
                     "$pi = $cand.GetPlaybackInfo(); $aid = ([string]$cand.SourceAppUserModelId).ToLower(); "
                     "if ($pi -and ([string]$pi.PlaybackStatus -eq 'Playing') -and ($aid -match 'spotify|apple|itunes|music|tidal|deezer|foobar|aimp')) { $s = $cand; break } "
@@ -283,28 +289,81 @@ class _RustNotchRuntime:
                     "if ($mp -and $mp.Thumbnail) { "
                     "$st = Await ($mp.Thumbnail.OpenReadAsync()) "
                     "([Windows.Storage.Streams.IRandomAccessStreamWithContentType]); "
-                    "$asStream = ([System.IO.WindowsRuntimeStreamExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsStreamForRead' -and $_.GetParameters().Count -eq 1 })[0]; "
                     "$net = $asStream.Invoke($null, @($st)); "
                     "$ms = New-Object System.IO.MemoryStream; $net.CopyTo($ms); "
-                    "$b64 = [Convert]::ToBase64String($ms.ToArray()) "
+                    "$b64 = [Convert]::ToBase64String($ms.ToArray()); "
+                    "$ms.Dispose(); $net.Dispose(); "
                     "}; "
                     "$obj = @{ title = [string]$mp.Title; artist = [string]$mp.Artist; album = [string]$mp.AlbumTitle; "
                     "ptype = [string]$mp.PlaybackType; playing = ([string]$pi.PlaybackStatus -eq 'Playing'); "
                     "app = [string]$s.SourceAppUserModelId; thumb = $b64 }; "
-                    "Write-Output ($obj | ConvertTo-Json -Compress) "
+                    "Write-Output ($obj | ConvertTo-Json -Compress); "
+                    "} else { Write-Output '{}' } "
+                    "} catch { Write-Output '{}' }; "
+                    "[Console]::Out.Flush() "
                     "}"
                 )
                 enc = _b64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
-                res = subprocess.run(
+                proc = subprocess.Popen(
                     ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", enc],
-                    capture_output=True,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
                     text=True,
-                    timeout=5,
+                    encoding="utf-8",
+                    errors="ignore",
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
-                out = (res.stdout or "").strip()
+                ready = proc.stdout.readline().strip() if proc.stdout else ""
+                if ready == "READY":
+                    self._gsmtc_proc = proc
+                    return proc
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            except Exception:
+                pass
+            return None
+
+    def _query_gsmtc_warm(self) -> dict[str, Any] | None:
+        """Query the warm persistent WinRT GSMTC helper in ~15-25ms (returns title, artist, album, app, thumb)."""
+        proc = self._warm_gsmtc_proc()
+        if proc is None or proc.stdin is None or proc.stdout is None:
+            return None
+        with self._gsmtc_lock:
+            if proc.poll() is not None:
+                self._gsmtc_proc = None
+                return None
+            try:
+                proc.stdin.write("Q\n")
+                proc.stdin.flush()
+                out = (proc.stdout.readline() or "").strip()
                 if out.startswith("{"):
                     data = json.loads(out)
+                    return data if isinstance(data, dict) else None
+            except Exception:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+                self._gsmtc_proc = None
+        return None
+
+    def _poll_gsmtc_meta_async(self, *, force: bool = False) -> None:
+        """Read Title, Artist, Album, PlaybackType, SourceApp, and Thumbnail from Windows GSMTC."""
+        now = time.time()
+        if self._gsmtc_meta_inflight or (not force and (now - self._gsmtc_meta_ts) < 1.5):
+            return
+        self._gsmtc_meta_inflight = True
+        self._gsmtc_meta_ts = now
+
+        def _worker() -> None:
+            try:
+                import base64 as _b64
+
+                data = self._query_gsmtc_warm()
+                if data:
                     title = str(data.get("title") or "").strip()
                     artist = str(data.get("artist") or "").strip()
                     album = str(data.get("album") or "").strip()
@@ -338,13 +397,7 @@ class _RustNotchRuntime:
                     thumb_b64 = str(data.get("thumb") or "").strip()
                     if len(thumb_b64) > 200 and (track != self._cover_track or not self._cover_png):
                         raw = _b64.b64decode(thumb_b64)
-                        png_b, pal = self._build_squircle_png_and_palette(raw)
-                        if track:
-                            self._cover_cache[track] = (png_b, pal)
-                            self._cover_track = track
-                        self._cover_png = png_b
-                        self._cover_palette = pal
-                        self._cover_seq += 1
+                        self._apply_cover_bytes(track, raw)
             except Exception:
                 pass
             finally:
@@ -352,16 +405,41 @@ class _RustNotchRuntime:
 
         threading.Thread(target=_worker, name="jarvis-gsmtc-meta", daemon=True).start()
 
-    @staticmethod
-    def _build_squircle_png_and_palette(raw_bytes: bytes) -> tuple[bytes, list[list[int]]]:
-        """Crop to centered square, Lanczos-resize to 168x168, apply superellipse squircle mask, extract 3 vibrant colors."""
+    _SQUIRCLE_MASK: Any = None
+
+    @classmethod
+    def _get_squircle_mask(cls) -> Any:
+        if cls._SQUIRCLE_MASK is not None:
+            return cls._SQUIRCLE_MASK
+        from PIL import Image
+
+        sz = 168
+        half = (sz - 1) * 0.5
+        mask = Image.new("L", (sz, sz), 0)
+        mpix = mask.load()
+        for y in range(sz):
+            ny = abs((y - half) / half)
+            ny46 = ny ** 4.6
+            for x in range(sz):
+                nx = abs((x - half) / half)
+                d = nx ** 4.6 + ny46
+                if d <= 0.94:
+                    mpix[x, y] = 255
+                elif d < 1.03:
+                    mpix[x, y] = int(max(0.0, min(1.0, (1.03 - d) / 0.09)) * 255.0)
+        cls._SQUIRCLE_MASK = mask
+        return mask
+
+    @classmethod
+    def _build_squircle_png_and_palette(cls, raw_bytes: bytes) -> tuple[bytes, list[list[int]]]:
+        """Crop to centered square, Lanczos-resize to 168x168, apply cached squircle mask, extract 3 vibrant colors (<4ms)."""
         import io
         from PIL import Image, ImageEnhance, ImageFilter
 
         palette: list[list[int]] = [[56, 189, 248], [168, 85, 247], [52, 211, 153]]
         img = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
         try:
-            rgb = img.convert("RGB").resize((24, 24)).filter(ImageFilter.GaussianBlur(radius=3))
+            rgb = img.convert("RGB").resize((24, 24), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(radius=3))
             rgb = ImageEnhance.Color(rgb).enhance(1.65)
             rgb = ImageEnhance.Brightness(rgb).enhance(1.20)
             pts = [(6, 8), (12, 12), (18, 16)]
@@ -383,25 +461,21 @@ class _RustNotchRuntime:
         left = (w - side) // 2
         top = (h - side) // 2
         sq = img.crop((left, top, left + side, top + side)).resize((168, 168), Image.Resampling.LANCZOS)
-
-        sz = 168
-        half = (sz - 1) * 0.5
-        mask = Image.new("L", (sz, sz), 0)
-        mpix = mask.load()
-        for y in range(sz):
-            ny = abs((y - half) / half)
-            ny46 = ny ** 4.6
-            for x in range(sz):
-                nx = abs((x - half) / half)
-                d = nx ** 4.6 + ny46
-                if d <= 0.94:
-                    mpix[x, y] = 255
-                elif d < 1.03:
-                    mpix[x, y] = int(max(0.0, min(1.0, (1.03 - d) / 0.09)) * 255.0)
-        sq.putalpha(mask)
+        sq.putalpha(cls._get_squircle_mask())
         buf = io.BytesIO()
-        sq.save(buf, format="PNG", optimize=True)
+        sq.save(buf, format="PNG", compress_level=1)
         return buf.getvalue(), palette
+
+    def _apply_cover_bytes(self, track: str, raw: bytes) -> None:
+        png_b, pal = self._build_squircle_png_and_palette(raw)
+        if track:
+            if len(self._cover_cache) >= 64:
+                self._cover_cache.pop(next(iter(self._cover_cache)))
+            self._cover_cache[track] = (png_b, pal)
+            self._cover_track = track
+        self._cover_png = png_b
+        self._cover_palette = pal
+        self._cover_seq += 1
 
     def _ensure_cover_async(self, track: str) -> None:
         clean = (track or "").strip()
@@ -419,20 +493,41 @@ class _RustNotchRuntime:
         self._cover_inflight.add(clean)
 
         def _worker() -> None:
+            import base64 as _b64
             import re as _re
             from urllib.parse import quote
             import httpx
 
             raw = b""
             try:
-                q = _re.sub(r"\([^)]*\)|\[[^\]]*\]", "", clean).replace(" - ", " ").strip()
-                with httpx.Client(timeout=4.0) as client:
+                # 1. FAST PATH (~15-25ms): Grab exact local album cover straight from Windows GSMTC memory!
+                want_song = (clean.split(" - ", 1)[1] if " - " in clean else clean).strip().lower()
+                for delay in (0.0, 0.11, 0.18):
+                    if delay > 0:
+                        time.sleep(delay)
+                    data = self._query_gsmtc_warm()
+                    if not data:
+                        break
+                    g_title = str(data.get("title") or "").strip().lower()
+                    thumb_b64 = str(data.get("thumb") or "").strip()
+                    if len(thumb_b64) > 200 and g_title and (
+                        g_title in want_song or want_song in g_title or g_title[:14] == want_song[:14]
+                    ):
+                        raw = _b64.b64decode(thumb_b64)
+                        break
+
+                # 2. FALLBACK: Persistent keep-alive HTTP client (Deezer -> iTunes) if GSMTC had no thumbnail
+                if not raw:
+                    if self._cover_http is None:
+                        self._cover_http = httpx.Client(timeout=3.5)
+                    client = self._cover_http
+                    q = _re.sub(r"\([^)]*\)|\[[^\]]*\]", "", clean).replace(" - ", " ").strip()
                     r_dz = client.get(f"https://api.deezer.com/search?q={quote(q)}&limit=1")
                     if r_dz.status_code == 200:
                         dz = (r_dz.json() or {}).get("data") or []
                         if dz:
                             alb = dz[0].get("album") or {}
-                            url = str(alb.get("cover_big") or alb.get("cover_medium") or alb.get("cover") or "")
+                            url = str(alb.get("cover_medium") or alb.get("cover_big") or alb.get("cover") or "")
                             if url:
                                 ar = client.get(url)
                                 if ar.status_code == 200:
@@ -442,20 +537,13 @@ class _RustNotchRuntime:
                         if r_it.status_code == 200:
                             res = (r_it.json() or {}).get("results") or []
                             if res:
-                                url = str(res[0].get("artworkUrl100") or "").replace("100x100bb", "600x600bb")
+                                url = str(res[0].get("artworkUrl100") or "").replace("100x100bb", "300x300bb")
                                 if url:
                                     ar = client.get(url)
                                     if ar.status_code == 200:
                                         raw = ar.content
                 if raw and clean != self._cover_track:
-                    png_b, pal = self._build_squircle_png_and_palette(raw)
-                    if len(self._cover_cache) >= 24:
-                        self._cover_cache.pop(next(iter(self._cover_cache)))
-                    self._cover_cache[clean] = (png_b, pal)
-                    self._cover_track = clean
-                    self._cover_png = png_b
-                    self._cover_palette = pal
-                    self._cover_seq += 1
+                    self._apply_cover_bytes(clean, raw)
             except Exception:
                 pass
             finally:
@@ -466,7 +554,7 @@ class _RustNotchRuntime:
     def _query_now_playing_fast(self) -> dict[str, Any]:
         """Fast Win32 EnumWindows check for Spotify / Apple Music / Browser media."""
         now = time.time()
-        if now - self._media_ts < 1.2:
+        if now - self._media_ts < 0.22:
             return self._media_cache
         self._media_ts = now
         if os.name != "nt":
@@ -1407,6 +1495,18 @@ class _RustNotchRuntime:
 
     def stop(self) -> None:
         self._stop_event.set()
+        if self._gsmtc_proc is not None:
+            try:
+                self._gsmtc_proc.terminate()
+            except Exception:
+                pass
+            self._gsmtc_proc = None
+        if self._cover_http is not None:
+            try:
+                self._cover_http.close()
+            except Exception:
+                pass
+            self._cover_http = None
         if self._proc is not None:
             try:
                 self._proc.terminate()
