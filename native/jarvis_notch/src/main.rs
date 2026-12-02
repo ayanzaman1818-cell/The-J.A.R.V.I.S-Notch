@@ -45,7 +45,8 @@ use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
 use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_OEM_2, VK_SPACE,
+    GetAsyncKeyState, VK_CONTROL, VK_D, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_OEM_2, VK_RMENU,
+    VK_SHIFT, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW,
@@ -499,7 +500,10 @@ fn main() {
         let mut prev_lbtn = false;
         let mut prev_hk_dash = false;
         let mut prev_hk_voice = false;
+        let mut prev_hk_dict = false;
         let mut prev_esc = false;
+        let mut ralt_down_since: Option<Instant> = None;
+        let mut dict_hold_active = false;
         let mut prev_lock_mask: Option<u32> = None;
         let mut prev_charging: Option<bool> = None;
         let mut prev_online: Option<bool> = None;
@@ -572,18 +576,34 @@ fn main() {
                 prev_fg = cur_fg;
             }
 
-            // Global Hotkeys (Ctrl+/, Ctrl+Alt+Space, Esc)
+            // Global Hotkeys (Ctrl+/, Ctrl+Alt+Space, Right-Alt Hold VoiceOS Dictation, Ctrl+Shift+D Toggle, Esc)
             let ctrl = key_down(VK_CONTROL);
             let alt = key_down(VK_MENU);
+            let shift = key_down(VK_SHIFT);
+            let ralt = key_down(VK_RMENU);
             let hk_dash = ctrl && !alt && key_down(VK_OEM_2);
             let hk_voice = ctrl && alt && key_down(VK_SPACE);
+            let hk_dict = ctrl && shift && !alt && key_down(VK_D);
             let esc = key_down(VK_ESCAPE);
             let trigger_dash = hk_dash && !prev_hk_dash;
             let trigger_voice = hk_voice && !prev_hk_voice;
+            let trigger_dict = hk_dict && !prev_hk_dict;
             let trigger_esc = esc && !prev_esc;
             prev_hk_dash = hk_dash;
             prev_hk_voice = hk_voice;
+            prev_hk_dict = hk_dict;
             prev_esc = esc;
+
+            // Hold Right Alt (>=135ms without Ctrl/Shift) -> VoiceOS Hold-to-Dictate / In-Place Rewrite
+            if ralt && !ctrl && !shift {
+                let started = *ralt_down_since.get_or_insert(now);
+                if now.duration_since(started) >= Duration::from_millis(135) {
+                    dict_hold_active = true;
+                }
+            } else {
+                ralt_down_since = None;
+                dict_hold_active = false;
+            }
 
             // Real-time 60fps WASAPI peaks, 3-band loopback spectrum (Bass / Mid / Treble), & volume
             let spk_peak = audio.render_peak();
@@ -710,6 +730,8 @@ fn main() {
                 "clickOut": click_outside,
                 "hkDash": trigger_dash,
                 "hkVoice": trigger_voice,
+                "hkDictToggle": trigger_dict,
+                "dictHold": dict_hold_active,
                 "hkEsc": trigger_esc,
                 "cpu": metrics.cpu_pct,
                 "ram": metrics.ram_pct,

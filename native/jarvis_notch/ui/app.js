@@ -9,6 +9,7 @@
     tucked: [64, 0],
     idle: [64, 0],
     hover: [176, 22],
+    idle_dictate: [256, 30],
     idle_privacy: [122, 18],
     idle_lock: [134, 24],
     idle_color: [172, 26],
@@ -151,6 +152,12 @@
   let toastTimer = null;
   let chimeTimer = null;
   let hoverGraceUntil = 0;
+  let prevDictHold = false;
+  let dictLocalActive = false;
+  let dictLocalPhase = "idle";
+  let dictLocalMode = "dictate";
+  const dictBars = [0.16, 0.22, 0.28, 0.24, 0.20, 0.16];
+  let dictPhase = 0;
 
   // 60fps Audio Visualizer smoothing arrays, 3-band DSP (Bass/Mid/Treble), living album gradient & scrolling lyrics reel
   const visBars = [0.16, 0.22, 0.26, 0.23, 0.19, 0.15];
@@ -345,6 +352,7 @@
       pagesLayer.classList.remove("visible");
       const activePill =
         state === "hover" ? "pill-hover" :
+        state === "idle_dictate" ? "pill-dictate" :
         state === "idle_privacy" ? "pill-privacy" :
         state === "idle_hud" ? "pill-hud" :
         state === "idle_lock" ? "pill-lock" :
@@ -577,6 +585,21 @@
       draw6Bars("music-vis", visBars, [p0, p0, p1, p1, p2, p2]);
     }
 
+    if (state === "idle_dictate") {
+      dictPhase += 0.10 + smoothMic * 0.12;
+      const dPhase = (be && be.dictate && be.dictate.phase) || dictLocalPhase;
+      const dMode = (be && be.dictate && be.dictate.mode) || dictLocalMode;
+      for (let i = 0; i < 6; i++) {
+        const wave = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(dictPhase + i * 1.05));
+        const lvl = dPhase === "listening" ? Math.max(0.22, smoothMic * 1.35) : (dPhase === "polishing" ? 0.45 : 0.16);
+        const tgt = Math.min(1.0, Math.max(0.14, lvl * wave));
+        dictBars[i] += (tgt - dictBars[i]) * 0.32;
+      }
+      const cA = dPhase === "done" ? [48, 209, 88] : (dPhase === "polishing" ? [168, 85, 247] : (dMode === "rewrite" ? [255, 159, 10] : [56, 189, 248]));
+      const cB = dPhase === "done" ? [52, 211, 153] : (dPhase === "polishing" ? [192, 132, 252] : (dMode === "rewrite" ? [251, 191, 36] : [125, 211, 252]));
+      draw6Bars("dict-vis", dictBars, [cA, cB, cA, cB, cA, cB]);
+    }
+
     if (hw.callActive) {
       callPhase += 0.05;
       const myLvl = hw.callMuted ? 0 : smoothMic;
@@ -612,6 +635,44 @@
   window.__jarvisTick = (d) => {
     hw = d;
     const nowMs = Date.now();
+
+    // Native VoiceOS Global Hold-to-Dictate (Right Alt) & Hands-Free Toggle (Ctrl+Shift+D)
+    const holdNow = Boolean(d.dictHold);
+    if (holdNow && !prevDictHold) {
+      dictLocalActive = true;
+      dictLocalPhase = "listening";
+      dictLocalMode = "dictate";
+      apiPost("/dictate-start").then((res) => {
+        if (res && res.mode) dictLocalMode = res.mode;
+        pollBackend();
+      });
+    } else if (!holdNow && prevDictHold && dictLocalActive) {
+      dictLocalActive = false;
+      dictLocalPhase = "polishing";
+      apiPost("/dictate-stop").then(() => pollBackend());
+    }
+    prevDictHold = holdNow;
+
+    if (d.hkDictToggle) {
+      if (dictLocalActive || (be && be.dictate && be.dictate.phase === "listening")) {
+        dictLocalActive = false;
+        dictLocalPhase = "polishing";
+        apiPost("/dictate-stop").then(() => pollBackend());
+      } else {
+        dictLocalActive = true;
+        dictLocalPhase = "listening";
+        dictLocalMode = "dictate";
+        apiPost("/dictate-start").then((res) => {
+          if (res && res.mode) dictLocalMode = res.mode;
+          pollBackend();
+        });
+      }
+    }
+    if (d.hkEsc && (dictLocalActive || (be && be.dictate && be.dictate.phase === "listening"))) {
+      dictLocalActive = false;
+      dictLocalPhase = "idle";
+      apiPost("/dictate-cancel").then(() => pollBackend());
+    }
 
     // Hotkeys
     if (d.hkDash) {
@@ -725,8 +786,24 @@
       const priv = be && be.privacy;
       const privActive = Boolean(priv && (priv.mic || priv.cam));
 
+      const dictBe = be && be.dictate;
+      const dictShow = Boolean(dictLocalActive || (dictBe && dictBe.active));
       let desired = "idle";
-      if (nowMs < hudUntil) {
+      if (dictShow) {
+        desired = "idle_dictate";
+        const ph = (dictBe && dictBe.active && dictBe.phase) ? dictBe.phase : dictLocalPhase;
+        const md = (dictBe && dictBe.active && dictBe.mode) ? dictBe.mode : dictLocalMode;
+        const pv = (dictBe && dictBe.active && dictBe.preview) ? dictBe.preview : (md === "rewrite" ? "Rewrite selection..." : "Listening...");
+        const dDot = document.getElementById("dict-dot");
+        const dTxt = document.getElementById("dict-txt");
+        const dTag = document.getElementById("dict-tag");
+        if (dDot) dDot.className = `dict-dot ${ph === "listening" && md === "rewrite" ? "rewrite" : ph}`;
+        if (dTxt) dTxt.textContent = pv;
+        if (dTag) {
+          dTag.textContent = ph === "done" ? "Pasted" : (ph === "polishing" ? "AI Polish" : (md === "rewrite" ? "Rewrite" : "VoiceOS"));
+          dTag.className = `dict-tag ${ph === "done" ? "done" : (ph === "polishing" ? "polishing" : (md === "rewrite" ? "rewrite" : ""))}`;
+        }
+      } else if (nowMs < hudUntil) {
         desired = "idle_hud";
         document.getElementById("hud-icon").innerHTML = hudKind === "bright" ? ICONS.sun : (hudMuted ? ICONS.muted : ICONS.speaker);
         const hf = document.getElementById("hud-fill");
@@ -773,6 +850,7 @@
 
   function applyBackendState() {
     if (!be) return;
+    if (be.dictate && !be.dictate.active && !dictLocalActive) dictLocalPhase = "idle";
     const m = be.media || {};
     const clk = be.clock || {};
     const priv = be.privacy || {};
