@@ -483,23 +483,27 @@
     gTreb += (Math.min(1, smTreble + trebSpark * 0.4) - gTreb) * 0.065;
 
     // Smooth 60fps RGB color crossfade whenever a new song's album palette arrives (zero touch needed!)
-    if (be && be.media && be.media.palette && be.media.palette.length >= 3) {
+    if (isMusicActive() && be && be.media && be.media.palette && be.media.palette.length >= 3) {
       tgtPal = be.media.palette;
+    } else if (!isMusicActive()) {
+      tgtPal = [[56, 189, 248], [168, 85, 247], [52, 211, 153]];
     }
     let palMoved = false;
     for (let i = 0; i < 3; i++) {
       for (let c = 0; c < 3; c++) {
         const diff = tgtPal[i][c] - curPal[i][c];
         if (Math.abs(diff) > 0.15) {
-          curPal[i][c] += diff * 0.045;
+          curPal[i][c] += diff * 0.055;
           palMoved = true;
         }
       }
     }
     if (palMoved || ambientGroup.getAttribute("opacity") !== "0") {
-      const c0 = `rgb(${Math.round(curPal[0][0])},${Math.round(curPal[0][1])},${Math.round(curPal[0][2])})`;
+      const r0 = Math.round(curPal[0][0]), g0 = Math.round(curPal[0][1]), b0 = Math.round(curPal[0][2]);
+      const c0 = `rgb(${r0},${g0},${b0})`;
       const c1 = `rgb(${Math.round(curPal[1][0])},${Math.round(curPal[1][1])},${Math.round(curPal[1][2])})`;
       const c2 = `rgb(${Math.round(curPal[2][0])},${Math.round(curPal[2][1])},${Math.round(curPal[2][2])})`;
+      document.documentElement.style.setProperty("--vol-accent", `${r0}, ${g0}, ${b0}`);
       document.getElementById("ag1-s0").setAttribute("stop-color", c0);
       document.getElementById("ag1-s1").setAttribute("stop-color", c0);
       document.getElementById("ag2-s0").setAttribute("stop-color", c1);
@@ -640,6 +644,8 @@
     const vf = document.getElementById("vol-fill");
     vf.style.height = `${volPct}%`;
     vf.classList.toggle("muted", d.muted);
+    const vcap = vf.querySelector(".vol-cap");
+    if (vcap) vcap.style.opacity = d.muted || volPct < 6 ? "0" : Math.min(0.65, volPct / 50).toFixed(2);
     document.getElementById("vol-pct-tip").textContent = d.muted ? "Mute" : `${volPct}%`;
     document.getElementById("vol-spk-btn").innerHTML = d.muted ? ICONS.muted : ICONS.speaker;
 
@@ -723,8 +729,20 @@
       if (nowMs < hudUntil) {
         desired = "idle_hud";
         document.getElementById("hud-icon").innerHTML = hudKind === "bright" ? ICONS.sun : (hudMuted ? ICONS.muted : ICONS.speaker);
-        document.getElementById("hud-fill").style.width = `${hudMuted && hudKind === "vol" ? 0 : hudPct}%`;
-        document.getElementById("hud-fill").style.background = hudKind === "bright" ? "#fbbf24" : (hudMuted ? "#f87171" : "#60a5fa");
+        const hf = document.getElementById("hud-fill");
+        hf.style.width = `${hudMuted && hudKind === "vol" ? 0 : hudPct}%`;
+        if (hudKind === "bright") {
+          hf.style.background = "#fbbf24";
+          hf.style.backgroundSize = "";
+        } else if (hudMuted) {
+          hf.style.background = "#f87171";
+          hf.style.backgroundSize = "";
+        } else {
+          const r0 = Math.round(curPal[0][0]), g0 = Math.round(curPal[0][1]), b0 = Math.round(curPal[0][2]);
+          hf.style.background = `linear-gradient(90deg, #000000 0%, rgba(${r0},${g0},${b0},0.42) 40%, rgb(${r0},${g0},${b0}) 100%)`;
+          hf.style.backgroundSize = "110px 100%";
+          hf.style.backgroundPosition = "left";
+        }
         document.getElementById("hud-val").textContent = (hudMuted && hudKind === "vol") ? "Mute" : `${hudPct}%`;
       } else if (nowMs < lockUntil) desired = "idle_lock";
       else if (nowMs < colorUntil) desired = "idle_color";
