@@ -26,7 +26,9 @@
     idle_music_clock: [326, 26],
     hover_music_clock: [404, 36],
     dashboard: [596, 140],
-    dashboard_music: [856, 144],
+    dashboard_music: [456, 140],
+    dashboard_music_cal: [712, 144],
+    dashboard_music_tasks: [632, 144],
     tools: [620, 262],
     lyrics: [586, 236],
     toast: [422, 80],
@@ -116,6 +118,7 @@
   let startW = 64, startH = 0, targetW = 64, targetH = 0;
   let animStart = performance.now(), animDur = 320;
   let pinned = false;
+  let musicDrawer = null; // null (compact music-only) | "cal" | "tasks"
   let hasMessages = false;
   let chatWithScreen = false;
   let chatBusy = false;
@@ -186,18 +189,67 @@
     return 1 - Math.pow(1 - t, 5);
   }
 
+  function isMusicActive() {
+    const m = be && be.media;
+    return Boolean(m && (m.playing || m.paused_grace));
+  }
+
   function resolveSizeKey(st) {
     if (st === "chat" && hasMessages) return "chat_active";
     if (st === "dashboard") {
-      const m = be && be.media;
-      return (m && (m.playing || m.paused_grace)) ? "dashboard_music" : "dashboard";
+      if (isMusicActive()) {
+        if (musicDrawer === "cal") return "dashboard_music_cal";
+        if (musicDrawer === "tasks") return "dashboard_music_tasks";
+        return "dashboard_music";
+      }
+      return "dashboard";
     }
     return st;
+  }
+
+  function syncDashboardLayout() {
+    const hasMusic = isMusicActive();
+    const dashEl = document.getElementById("page-dashboard");
+    const musicSec = document.getElementById("dash-music-sec");
+    const calSec = document.getElementById("dash-cal-sec");
+    const calDiv = document.getElementById("dash-cal-div");
+    const ssSec = document.getElementById("smart-stack");
+    const railEl = document.getElementById("dash-rail");
+    const btnCal = document.getElementById("btn-dash-cal");
+    const btnTasks = document.getElementById("btn-dash-tasks");
+
+    if (!hasMusic) {
+      musicDrawer = null;
+      musicSec.classList.add("hidden");
+      calSec.classList.remove("hidden");
+      calDiv.classList.remove("hidden");
+      ssSec.classList.remove("hidden");
+      railEl.classList.remove("music-compact");
+      dashEl.classList.remove("dash-music-only");
+      btnCal.classList.add("hidden");
+      btnTasks.classList.add("hidden");
+      btnCal.classList.remove("active");
+      btnTasks.classList.remove("active");
+    } else {
+      musicSec.classList.remove("hidden");
+      railEl.classList.add("music-compact");
+      btnCal.classList.remove("hidden");
+      btnTasks.classList.remove("hidden");
+      const showCal = musicDrawer === "cal";
+      const showTasks = musicDrawer === "tasks";
+      calSec.classList.toggle("hidden", !showCal);
+      calDiv.classList.add("hidden");
+      ssSec.classList.toggle("hidden", !showTasks);
+      dashEl.classList.toggle("dash-music-only", !showCal && !showTasks);
+      btnCal.classList.toggle("active", showCal);
+      btnTasks.classList.toggle("active", showTasks);
+    }
   }
 
   function setState(next, durMs = 520) {
     if (state === next && next !== "dashboard" && next !== "chat") return;
     const prev = state;
+    if (prev === "dashboard" && next !== "dashboard") musicDrawer = null;
     if (prev === "tools" && next !== "tools") stopMirrorCamera();
     if (prev === "timer_done" && next !== "timer_done") stopChimeLoop();
     if (prev === "toast" && next !== "toast" && toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
@@ -271,6 +323,7 @@
       };
       const el = document.getElementById(map[state]);
       if (el) el.classList.remove("hidden");
+      if (state === "dashboard") syncDashboardLayout();
       if (state === "chat") {
         ipc({ cmd: "focus_window" });
         setTimeout(() => document.getElementById("chat-input").focus(), 60);
@@ -312,9 +365,9 @@
 
     // Smooth living interior album gradient visibility (colors auto-crossfade at 60fps in animLoop!)
     const isMusicPill = state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock";
-    const isDashMusic = state === "dashboard" && resolveSizeKey("dashboard") === "dashboard_music";
+    const isDashMusic = state === "dashboard" && resolveSizeKey("dashboard").startsWith("dashboard_music");
     const isLyrics = state === "lyrics";
-    const hasMusic = Boolean(be && be.media && (be.media.playing || be.media.paused_grace));
+    const hasMusic = isMusicActive();
     if (hasMusic && (isLyrics || isDashMusic || isMusicPill)) {
       ambientGroup.setAttribute("opacity", isLyrics ? "0.58" : (isDashMusic ? "0.38" : "0.26"));
     } else {
@@ -457,7 +510,7 @@
       const spreadX = isLyrics ? curW * 0.34 : (isDash ? curW * 0.25 : curW * 0.30);
       const baseY = curH * 0.52;
       const spreadY = Math.max(12, curH * 0.26);
-      const anchorX = isDash ? (cx - curW * 0.16) : cx;
+      const anchorX = (isDash && musicDrawer !== null) ? (cx - curW * 0.16) : cx;
 
       // Orb 1 (Primary Album Color — Bass): slow hypnotic drift + warm swell on kicks
       glow1.setAttribute("cx", (anchorX - spreadX * 0.45 + Math.cos(bassPhase) * spreadX * 0.48).toFixed(1));
@@ -761,9 +814,8 @@
     const badgeIcon = ICONS[m.source_app] || ICONS.spotify;
     document.getElementById("dash-player-badge").innerHTML = badgeIcon;
 
-    const showDashMusic = Boolean(m.playing || m.paused_grace);
-    document.getElementById("dash-music-sec").classList.toggle("hidden", !showDashMusic);
-    if (state === "dashboard") setState("dashboard", 340);
+    syncDashboardLayout();
+    if (state === "dashboard") setState("dashboard", 360);
 
     // Timer / Clock dial sync
     if (clk.active) {
@@ -966,6 +1018,8 @@
     if (sig === lastTasksSig) return;
     lastTasksSig = sig;
     document.getElementById("ss-task-cnt").textContent = String(tasks.length);
+    const taskDot = document.getElementById("tasks-rail-dot");
+    if (taskDot) taskDot.classList.toggle("hidden", tasks.length === 0);
     const box = document.getElementById("ss-task-list");
     box.innerHTML = "";
     if (!tasks.length) {
@@ -1356,6 +1410,8 @@
     document.getElementById("cpu-icon").innerHTML = ICONS.cpu;
     document.getElementById("ram-icon").innerHTML = ICONS.ram;
     document.getElementById("disk-icon").innerHTML = ICONS.disk;
+    document.getElementById("btn-dash-cal").innerHTML = ICONS.cal;
+    document.getElementById("btn-dash-tasks-ico").innerHTML = ICONS.tasks;
     document.getElementById("btn-open-chat").innerHTML = ICONS.sparkles;
     document.getElementById("btn-open-tools").innerHTML = ICONS.bento;
     document.getElementById("btn-open-hub").innerHTML = ICONS.hub;
@@ -1451,7 +1507,18 @@
     spkBtn.onclick = () => document.getElementById("audio-popover").classList.toggle("hidden");
     spkBtn.oncontextmenu = (e) => { e.preventDefault(); ipc({ cmd: "toggle_mute" }); };
 
-    // Dashboard Rail
+    // Dashboard Rail (Calendar & Tasks icon drawers when music is playing + AI Chat, Tools, Hub, Pin)
+    document.getElementById("btn-dash-cal").onclick = () => {
+      musicDrawer = musicDrawer === "cal" ? null : "cal";
+      syncDashboardLayout();
+      setState("dashboard", 440);
+    };
+    document.getElementById("btn-dash-tasks").onclick = () => {
+      musicDrawer = musicDrawer === "tasks" ? null : "tasks";
+      if (musicDrawer === "tasks") setSmartStack(0);
+      syncDashboardLayout();
+      setState("dashboard", 440);
+    };
     document.getElementById("btn-open-chat").onclick = () => setState("chat", 480);
     document.getElementById("btn-open-tools").onclick = () => setState("tools", 480);
     document.getElementById("btn-open-hub").onclick = () => setState("suggestions", 480);

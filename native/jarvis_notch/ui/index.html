@@ -193,7 +193,7 @@
           </div>
 
           <!-- Section 2: Month + Weather + Clock + 7-Day Strip + 4-Pill Quick Bar + Event -->
-          <div class="dash-cal">
+          <div id="dash-cal-sec" class="dash-cal">
             <div class="cal-top">
               <span id="cal-month" class="cal-month">Dec</span>
               <div id="cal-weather" class="cal-weather hidden">
@@ -215,7 +215,7 @@
             </div>
           </div>
 
-          <div class="v-div"></div>
+          <div id="dash-cal-div" class="v-div"></div>
 
           <!-- Section 3: macOS Smart Stack (Scroll or Click Dots: Tasks ↕ Controls ↕ Network ↕ System) -->
           <div id="smart-stack" class="smart-stack" title="Scroll to flip Smart Stack widgets">
@@ -346,8 +346,10 @@
             </div>
           </div>
 
-          <!-- Section 5: Compact Action Rail (Bento Hub, AI Chat, Connections, Pin, Close) -->
-          <div class="dash-rail">
+          <!-- Section 5: Compact Action Rail (Calendar/Tasks icons when music is playing + AI Chat, Tools, Hub, Pin) -->
+          <div id="dash-rail" class="dash-rail">
+            <button class="rail-btn blue hidden" id="btn-dash-cal" title="Calendar & Weather"></button>
+            <button class="rail-btn green hidden" id="btn-dash-tasks" title="Tasks & Smart Stack"><span id="btn-dash-tasks-ico"></span><span id="tasks-rail-dot" class="rail-dot hidden"></span></button>
             <button class="rail-btn cyan" id="btn-open-chat" title="Quick AI Chat"></button>
             <button class="rail-btn" id="btn-open-tools" title="Utility Hub (Files, Clipboard, Mirror, Timer)"></button>
             <button class="rail-btn purple" id="btn-open-hub" title="Suggestions & Composio Connections"></button>
