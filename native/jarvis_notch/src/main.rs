@@ -251,9 +251,11 @@ fn main() {
     let virtual_x = mon_x + (mon_w - CANVAS_W) * 0.5;
     let win_y = mon_y;
 
+    // Create initially as an untitled 1x1 hidden HWND so shell hooks (e.g. WacOSWindow.dll)
+    // never attach a title bar during tao's CreateWindowExW before we strip WS_CAPTION.
     let window = WindowBuilder::new()
-        .with_title("J.A.R.V.I.S Notch")
-        .with_inner_size(LogicalSize::new(CANVAS_W, CANVAS_H))
+        .with_title("")
+        .with_inner_size(LogicalSize::new(1.0, 1.0))
         .with_position(LogicalPosition::new(virtual_x, win_y))
         .with_decorations(false)
         .with_undecorated_shadow(false)
@@ -301,8 +303,17 @@ fn main() {
                 std::mem::size_of::<i32>() as u32,
             );
             // Strip tao's WS_CAPTION/WS_THICKFRAME/WS_SYSMENU & WS_EX_APPWINDOW into a pure
-            // borderless WS_POPUP + WS_EX_TOOLWINDOW overlay BEFORE showing the window!
+            // borderless WS_POPUP + WS_EX_TOOLWINDOW overlay FIRST, then size once to 920x540!
             apply_overlay_styles(hwnd, true);
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                (virtual_x * scale_factor).round() as i32,
+                (win_y * scale_factor).round() as i32,
+                (CANVAS_W * scale_factor).round() as i32,
+                (CANVAS_H * scale_factor).round() as i32,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
             clear_wacos_backdrop(hwnd);
         }
         h
