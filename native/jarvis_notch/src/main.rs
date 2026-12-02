@@ -103,10 +103,6 @@ enum UserEvent {
         fullscreen_hide: Option<bool>,
         raise_topmost: bool,
     },
-    ResizeWindow {
-        w: f64,
-        h: f64,
-    },
     EvalJs(String),
     FocusWindow,
     SetIgnoreCursor(bool),
@@ -252,16 +248,13 @@ fn main() {
         })
         .unwrap_or((0.0, 0.0, 1920.0, 1.0));
 
-    let init_w = 116.0;
-    let init_h = 4.0;
     let virtual_x = mon_x + (mon_w - CANVAS_W) * 0.5;
-    let win_x = mon_x + (mon_w - init_w) * 0.5;
     let win_y = mon_y;
 
     let window = WindowBuilder::new()
         .with_title("J.A.R.V.I.S Notch")
-        .with_inner_size(LogicalSize::new(init_w, init_h))
-        .with_position(LogicalPosition::new(win_x, win_y))
+        .with_inner_size(LogicalSize::new(CANVAS_W, CANVAS_H))
+        .with_position(LogicalPosition::new(virtual_x, win_y))
         .with_decorations(false)
         .with_undecorated_shadow(false)
         .with_transparent(true)
@@ -374,34 +367,11 @@ fn main() {
             if let Ok(msg) = serde_json::from_str::<IpcMsg>(body) {
                 match msg {
                     IpcMsg::Bounds { w, h, expanded, pinned } => {
-                        let (prev_w, prev_h) = if let Ok(mut b) = bounds_ipc.lock() {
-                            let old = (b.w, b.h);
+                        if let Ok(mut b) = bounds_ipc.lock() {
                             b.w = w;
                             b.h = h;
                             b.expanded = expanded;
                             b.pinned = pinned;
-                            old
-                        } else {
-                            (w, h)
-                        };
-                        let ear = if h > 30.0 { 22.0 } else { 14.0 };
-                        let nw = (w + ear * 2.0).clamp(116.0, CANVAS_W);
-                        let nh = if h <= 0.5 { 4.0 } else { (h + 6.0).clamp(10.0, CANVAS_H) };
-                        // Expand OS window immediately; when shrinking, wait until smooth CSS/SVG collapse finishes!
-                        if w >= prev_w - 1.0 && h >= prev_h - 1.0 {
-                            let _ = proxy_ipc.send_event(UserEvent::ResizeWindow { w: nw, h: nh });
-                        } else {
-                            let p_res = proxy_ipc.clone();
-                            let b_chk = Arc::clone(&bounds_ipc);
-                            thread::spawn(move || {
-                                thread::sleep(Duration::from_millis(560));
-                                if let Ok(cur) = b_chk.lock() {
-                                    let ce = if cur.h > 30.0 { 22.0 } else { 14.0 };
-                                    let cw = (cur.w + ce * 2.0).clamp(116.0, CANVAS_W);
-                                    let ch = if cur.h <= 0.5 { 4.0 } else { (cur.h + 6.0).clamp(10.0, CANVAS_H) };
-                                    let _ = p_res.send_event(UserEvent::ResizeWindow { w: cw, h: ch });
-                                }
-                            });
                         }
                     }
                     IpcMsg::Media { action } => {
@@ -799,23 +769,6 @@ fn main() {
                     let script = format!("window.__jarvisTick && window.__jarvisTick({js_payload});");
                     let _ = webview.evaluate_script(&script);
                 }
-            }
-            Event::UserEvent(UserEvent::ResizeWindow { w, h }) => {
-                // Single atomic SetWindowPos + keep pure WS_POPUP/WS_EX_TOOLWINDOW & clear any WacOS backdrop
-                let nx = mon_x + (mon_w - w) * 0.5;
-                unsafe {
-                    SetWindowPos(
-                        raw_hwnd as HWND,
-                        HWND_TOPMOST,
-                        (nx * scale_factor).round() as i32,
-                        (win_y * scale_factor).round() as i32,
-                        (w * scale_factor).round() as i32,
-                        (h * scale_factor).round() as i32,
-                        SWP_NOACTIVATE,
-                    );
-                }
-                apply_overlay_styles(raw_hwnd as HWND, last_ignore);
-                clear_wacos_backdrop(raw_hwnd as HWND);
             }
             Event::UserEvent(UserEvent::EvalJs(script)) => {
                 let _ = webview.evaluate_script(&script);

@@ -115,8 +115,10 @@
   // ================= STATE =================
   let state = "idle";
   let curW = 64, curH = 0;
-  let startW = 64, startH = 0, targetW = 64, targetH = 0;
-  let animStart = performance.now(), animDur = 320;
+  let velW = 0, velH = 0;
+  let targetW = 64, targetH = 0;
+  let lastAnimTs = performance.now();
+  let lastDashboardKey = "";
   let pinned = false;
   let musicDrawer = null; // null (compact music-only) | "cal" | "tasks"
   let hasMessages = false;
@@ -148,7 +150,7 @@
   let btUntil = 0, btName = "", btConn = true;
   let toastTimer = null;
   let chimeTimer = null;
-  let tuckedDodge = false;
+  let hoverGraceUntil = 0;
 
   // 60fps Audio Visualizer smoothing arrays, 3-band DSP (Bass/Mid/Treble), living album gradient & scrolling lyrics reel
   const visBars = [0.16, 0.22, 0.26, 0.23, 0.19, 0.15];
@@ -183,10 +185,18 @@
     return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
   }
 
-  // ================= SILKY ZERO-BOUNCE MORPH ENGINE =================
-  function easeSilky(t) {
-    // Quintic ease-out: super lush, slow settle, zero bounce
-    return 1 - Math.pow(1 - t, 5);
+  // ================= SILKY ZERO-BOUNCE CRITICALLY DAMPED SPRING ENGINE =================
+  function stepCriticalSpring(cur, vel, tgt, dt, omega) {
+    // Exact closed-form critically damped spring (ζ = 1.0): zero overshoot, zero bounce, C1 velocity-continuous!
+    const x = cur - tgt;
+    const exp = Math.exp(-omega * dt);
+    const c2 = vel + omega * x;
+    const nextVal = tgt + (x + c2 * dt) * exp;
+    const nextVel = (vel - c2 * omega * dt) * exp;
+    if (Math.abs(nextVal - tgt) < 0.08 && Math.abs(nextVel) < 0.6) {
+      return [tgt, 0];
+    }
+    return [nextVal, nextVel];
   }
 
   function isMusicActive() {
@@ -264,17 +274,14 @@
     }
 
     if (Math.abs(tw - targetW) > 0.5 || Math.abs(th - targetH) > 0.5) {
-      startW = curW; startH = curH;
-      targetW = tw; targetH = th;
-      animStart = performance.now();
-      // Slower, silkier durations (zero snap, zero bounce)
+      targetW = tw;
+      targetH = th;
       const isExp = EXPANDED.has(next);
-      const wasExp = EXPANDED.has(prev);
-      animDur = Math.max(durMs, isExp || wasExp ? 540 : 450);
       ipc({ cmd: "bounds", w: tw, h: th, expanded: isExp, pinned });
     }
+    if (next === "dashboard") lastDashboardKey = key;
 
-    syncVisibleLayers();
+    syncVisibleLayers(prev !== next);
   }
 
   function updateIslandSVG(nw, nh) {
@@ -290,8 +297,9 @@
     const cx = CANVAS_W * 0.5;
     const left = cx - nw * 0.5;
     const right = cx + nw * 0.5;
-    const ear = nh > 30 ? 16 : Math.min(16, nh * 0.55);
-    const r = nh > 60 ? 28 : Math.min(18, nh * 0.58);
+    // Continuous ear & bottom corner radius (zero single-frame jumps across any height!)
+    const ear = Math.min(16, nh * 0.55);
+    const r = nh <= 31 ? nh * 0.58 : Math.min(28, 18 + (nh - 31) * (10 / 45));
     const yBot = Math.max(ear, nh - r);
     const d = `M ${left - ear} 0 Q ${left} 0 ${left} ${ear} L ${left} ${yBot} Q ${left} ${nh} ${left + r} ${nh} L ${right - r} ${nh} Q ${right} ${nh} ${right} ${yBot} L ${right} ${ear} Q ${right} 0 ${right + ear} 0 Z`;
     bgPath.setAttribute("d", d);
@@ -304,13 +312,14 @@
     shell.style.visibility = "visible";
   }
 
-  function syncVisibleLayers() {
+  function syncVisibleLayers(stateChanged = true) {
     const isExp = EXPANDED.has(state);
     pillLayer.classList.toggle("hidden", isExp);
     pagesLayer.classList.toggle("hidden", !isExp);
     if (isExp) {
-      requestAnimationFrame(() => pagesLayer.classList.add("visible"));
-      document.querySelectorAll(".page").forEach((el) => el.classList.add("hidden"));
+      if (!pagesLayer.classList.contains("visible")) {
+        requestAnimationFrame(() => pagesLayer.classList.add("visible"));
+      }
       const map = {
         dashboard: "page-dashboard",
         tools: "page-tools",
@@ -321,39 +330,42 @@
         toast: "page-toast",
         timer_done: "page-timer-done",
       };
-      const el = document.getElementById(map[state]);
-      if (el) el.classList.remove("hidden");
+      const targetId = map[state];
+      document.querySelectorAll(".page").forEach((el) => {
+        el.classList.toggle("hidden", el.id !== targetId);
+      });
       if (state === "dashboard") syncDashboardLayout();
-      if (state === "chat") {
+      if (state === "chat" && stateChanged) {
         ipc({ cmd: "focus_window" });
         setTimeout(() => document.getElementById("chat-input").focus(), 60);
       }
       if (state === "tools" && activeToolTab === 2) startMirrorCamera();
-      if (state === "lyrics") requestAnimationFrame(recenterLyricsReel);
+      if (state === "lyrics" && stateChanged) requestAnimationFrame(recenterLyricsReel);
     } else {
       pagesLayer.classList.remove("visible");
-      document.querySelectorAll(".pill-view").forEach((el) => el.classList.add("hidden"));
-      if (state === "hover") document.getElementById("pill-hover").classList.remove("hidden");
-      else if (state === "idle_privacy") document.getElementById("pill-privacy").classList.remove("hidden");
-      else if (state === "idle_hud") document.getElementById("pill-hud").classList.remove("hidden");
-      else if (state === "idle_lock") document.getElementById("pill-lock").classList.remove("hidden");
-      else if (state === "idle_color") document.getElementById("pill-color").classList.remove("hidden");
-      else if (state === "idle_battery") document.getElementById("pill-battery").classList.remove("hidden");
-      else if (state === "idle_net") document.getElementById("pill-net").classList.remove("hidden");
-      else if (state === "idle_bt") document.getElementById("pill-bt").classList.remove("hidden");
-      else if (state === "idle_download") document.getElementById("pill-download").classList.remove("hidden");
-      else if (state === "idle_call" || state === "hover_call") {
-        document.getElementById("pill-call").classList.remove("hidden");
+      const activePill =
+        state === "hover" ? "pill-hover" :
+        state === "idle_privacy" ? "pill-privacy" :
+        state === "idle_hud" ? "pill-hud" :
+        state === "idle_lock" ? "pill-lock" :
+        state === "idle_color" ? "pill-color" :
+        state === "idle_battery" ? "pill-battery" :
+        state === "idle_net" ? "pill-net" :
+        state === "idle_bt" ? "pill-bt" :
+        state === "idle_download" ? "pill-download" :
+        (state === "idle_call" || state === "hover_call") ? "pill-call" :
+        (state === "idle_clock" || state === "hover_clock") ? "pill-clock" :
+        (state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock") ? "pill-music" :
+        "";
+      document.querySelectorAll(".pill-view").forEach((el) => {
+        el.classList.toggle("hidden", el.id !== activePill);
+      });
+      if (activePill === "pill-call") {
         document.getElementById("call-mute-btn").classList.toggle("hidden", state !== "hover_call");
-      } else if (state === "idle_clock" || state === "hover_clock") {
-        document.getElementById("pill-clock").classList.remove("hidden");
+      } else if (activePill === "pill-clock") {
         document.getElementById("clk-hover-lbl").classList.toggle("hidden", state !== "hover_clock");
         document.getElementById("clk-cancel-btn").classList.toggle("hidden", state !== "hover_clock");
-      } else if (
-        state === "idle_music" || state === "hover_music" ||
-        state === "idle_music_clock" || state === "hover_music_clock"
-      ) {
-        document.getElementById("pill-music").classList.remove("hidden");
+      } else if (activePill === "pill-music") {
         const isHov = state === "hover_music" || state === "hover_music_clock";
         const hasClk = state === "idle_music_clock" || state === "hover_music_clock";
         document.getElementById("mini-marquee-wrap").classList.toggle("hidden", isHov);
@@ -431,10 +443,11 @@
 
   // Main 60fps animation frame
   function animLoop(now) {
-    const t = Math.min(1, (now - animStart) / Math.max(1, animDur));
-    const e = easeSilky(t);
-    curW = startW + (targetW - startW) * e;
-    curH = startH + (targetH - startH) * e;
+    const dt = Math.min(0.035, Math.max(0.001, (now - lastAnimTs) / 1000));
+    lastAnimTs = now;
+    const omega = EXPANDED.has(state) ? 13.5 : 14.5;
+    [curW, velW] = stepCriticalSpring(curW, velW, targetW, dt, omega);
+    [curH, velH] = stepCriticalSpring(curH, velH, targetH, dt, omega);
     updateIslandSVG(curW, curH);
 
     // Volume-compensated live WASAPI peak + real 3-band WASAPI Loopback DSP (Bass / Mids / Treble)
@@ -688,28 +701,18 @@
     document.getElementById("call-dur").className = `pill-val ${callColor}`;
     document.getElementById("call-mute-btn").innerHTML = d.callMuted ? ICONS.micOff : ICONS.mic;
 
-    // Resolve Idle / Hover Micro-Pill State Machine + Smart Chrome Tab-Bar Dodge
+    // Resolve Idle / Hover Micro-Pill State Machine with silky hysteresis (zero jitter/slamming)
     if (!EXPANDED.has(state)) {
       const cx = CANVAS_W * 0.5;
       const dx = Math.abs(d.mx - cx);
-      const isHoverState = state === "hover" || state === "hover_music" || state === "hover_clock" || state === "hover_music_clock" || state === "hover_call";
-      const inCenter = dx <= Math.max(180, curW * 0.5 + 34);
+      const inCenter = dx <= Math.max(165, curW * 0.5 + 24);
+      const topWake = inCenter && d.my <= 2 && d.my >= -2;
+      const activePillHover = curH > 4 && d.inside;
 
-      // 1. Deliberately touching the very top 2px border of the screen -> untuck & summon hover!
-      if (inCenter && d.my <= 2) {
-        tuckedDodge = false;
-      } else if (isHoverState && d.inside) {
-        // Keep hovered pill open while cursor stays inside it to click controls
-        tuckedDodge = false;
-      } else if (inCenter && d.my >= 3 && d.my <= 58) {
-        // Approaching or hovering Chrome tabs / window title-bar below the notch -> smoothly tuck into the 3px border!
-        tuckedDodge = true;
-      } else {
-        // Cursor moved away from the top tab bar -> smoothly glide back out!
-        tuckedDodge = false;
+      if (topWake || activePillHover) {
+        hoverGraceUntil = nowMs + 170;
       }
-
-      const hovered = !tuckedDodge && ((inCenter && d.my <= 2) || (isHoverState && d.inside));
+      const hovered = topWake || activePillHover || (nowMs < hoverGraceUntil);
       const mActive = Boolean(be && be.media && be.media.playing);
       const clkActive = Boolean(be && be.clock && be.clock.active);
       const dlActive = Boolean(be && be.download && (be.download.active || be.download.completed));
@@ -717,10 +720,7 @@
       const privActive = Boolean(priv && (priv.mic || priv.cam));
 
       let desired = "idle";
-      // Smart Chrome Tab-Bar Dodge ALWAYS takes priority so tabs underneath are never blocked!
-      if (tuckedDodge) {
-        desired = "tucked";
-      } else if (nowMs < hudUntil) {
+      if (nowMs < hudUntil) {
         desired = "idle_hud";
         document.getElementById("hud-icon").innerHTML = hudKind === "bright" ? ICONS.sun : (hudMuted ? ICONS.muted : ICONS.speaker);
         document.getElementById("hud-fill").style.width = `${hudMuted && hudKind === "vol" ? 0 : hudPct}%`;
@@ -739,7 +739,7 @@
       else if (hovered) desired = "hover";
       else if (privActive) desired = "idle_privacy";
 
-      if (desired !== state) setState(desired, desired === "tucked" ? 360 : 460);
+      if (desired !== state) setState(desired);
     }
   };
 
@@ -815,7 +815,9 @@
     document.getElementById("dash-player-badge").innerHTML = badgeIcon;
 
     syncDashboardLayout();
-    if (state === "dashboard") setState("dashboard", 360);
+    if (state === "dashboard" && resolveSizeKey("dashboard") !== lastDashboardKey) {
+      setState("dashboard", 360);
+    }
 
     // Timer / Clock dial sync
     if (clk.active) {

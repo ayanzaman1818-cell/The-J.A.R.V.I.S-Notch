@@ -301,6 +301,7 @@ html, body {
 #page-dashboard {
   flex-direction: row;
   align-items: center;
+  justify-content: center;
   gap: 13px;
   transform: translateY(-2px);
 }
