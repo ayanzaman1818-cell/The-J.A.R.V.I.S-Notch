@@ -32,7 +32,8 @@ use windows_sys::Win32::UI::Shell::{
     SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowRect, IsIconic, IsWindowVisible,
+    GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic,
+    IsWindowVisible, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 #[repr(C)]
@@ -119,6 +120,13 @@ pub fn is_primary_monitor_fullscreen(exclude_hwnd: isize) -> bool {
             return false;
         }
 
+        // Tool/overlay/click-through windows (e.g. desktop shells, Genie minimize animators, HUDs)
+        // are never fullscreen games or videos.
+        let fg_ex = GetWindowLongPtrW(fg, GWL_EXSTYLE) as u32;
+        if (fg_ex & (WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) != 0 {
+            return false;
+        }
+
         let mut cls_buf = [0u16; 128];
         let cls_len = GetClassNameW(fg, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
         if cls_len > 0 {
@@ -127,12 +135,12 @@ pub fn is_primary_monitor_fullscreen(exclude_hwnd: isize) -> bool {
                 .into_owned();
             if matches!(
                 cls.as_str(),
-                "Progman"
-                    | "WorkerW"
-                    | "Shell_TrayWnd"
-                    | "Shell_SecondaryTrayWnd"
-                    | "NotifyIconOverflowWindow"
-            ) {
+                "Progman" | "WorkerW" | "NotifyIconOverflowWindow"
+            ) || cls.starts_with("Shell")
+                || cls.starts_with("Sequoia")
+                || cls.starts_with("WacOS")
+                || cls.starts_with("MacJanela")
+            {
                 return false;
             }
         }

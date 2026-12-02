@@ -48,11 +48,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_OEM_2, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    WS_VISIBLE,
+    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 use wry::http::{header::CONTENT_TYPE, Response};
 use wry::{DragDropEvent, WebContext, WebViewBuilder};
@@ -101,6 +101,7 @@ enum UserEvent {
         js_payload: String,
         want_ignore_cursor: bool,
         fullscreen_hide: Option<bool>,
+        raise_topmost: bool,
     },
     ResizeWindow {
         w: f64,
@@ -512,6 +513,8 @@ fn main() {
         let mut last_trim_check = Instant::now();
 
         let mut fs_hidden = false;
+        let mut fs_consec: u8 = 0;
+        let mut prev_fg: isize = 0;
         let mut prev_lbtn = false;
         let mut prev_hk_dash = false;
         let mut prev_hk_voice = false;
@@ -547,14 +550,24 @@ fn main() {
 
             let now = Instant::now();
 
-            // Fullscreen check every 350ms
+            // Fullscreen check every 280ms with 2-sample (~560ms) hide debounce so transient
+            // OS / WacOS Genie minimize animations never make the notch blink out.
             let mut fs_change: Option<bool> = None;
-            if now.duration_since(last_fs_check) >= Duration::from_millis(350) {
+            if now.duration_since(last_fs_check) >= Duration::from_millis(280) {
                 last_fs_check = now;
                 let is_fs = is_primary_monitor_fullscreen(raw_hwnd);
-                if is_fs != fs_hidden {
-                    fs_hidden = is_fs;
-                    fs_change = Some(is_fs);
+                if is_fs {
+                    fs_consec = fs_consec.saturating_add(1);
+                    if !fs_hidden && fs_consec >= 2 {
+                        fs_hidden = true;
+                        fs_change = Some(true);
+                    }
+                } else {
+                    fs_consec = 0;
+                    if fs_hidden {
+                        fs_hidden = false;
+                        fs_change = Some(false);
+                    }
                 }
             }
 
@@ -564,10 +577,18 @@ fn main() {
                         js_payload: String::new(),
                         want_ignore_cursor: true,
                         fullscreen_hide: Some(h),
+                        raise_topmost: false,
                     });
                 }
                 thread::sleep(Duration::from_millis(120));
                 continue;
+            }
+
+            // Re-assert HWND_TOPMOST once whenever foreground window changes (e.g. WacOS minimize/switch)
+            let cur_fg = unsafe { GetForegroundWindow() as isize };
+            let raise_topmost = cur_fg != prev_fg;
+            if raise_topmost {
+                prev_fg = cur_fg;
             }
 
             // Global Hotkeys (Ctrl+/, Ctrl+Alt+Space, Esc)
@@ -728,6 +749,7 @@ fn main() {
                 js_payload: payload,
                 want_ignore_cursor: want_ignore,
                 fullscreen_hide: fs_change,
+                raise_topmost,
             });
 
             let elapsed = frame_start.elapsed();
@@ -746,6 +768,7 @@ fn main() {
                 js_payload,
                 want_ignore_cursor,
                 fullscreen_hide,
+                raise_topmost,
             }) => {
                 if let Some(hide) = fullscreen_hide {
                     unsafe {
@@ -755,6 +778,18 @@ fn main() {
                         );
                     }
                     apply_overlay_styles(raw_hwnd as HWND, want_ignore_cursor);
+                } else if raise_topmost {
+                    unsafe {
+                        SetWindowPos(
+                            raw_hwnd as HWND,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
+                    }
                 }
                 if want_ignore_cursor != last_ignore {
                     last_ignore = want_ignore_cursor;
