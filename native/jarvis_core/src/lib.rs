@@ -29,7 +29,7 @@ use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL, VK_NUMLOCK};
 use windows_sys::Win32::UI::Shell::{
-    SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+    SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic,
@@ -106,9 +106,9 @@ pub fn get_lock_keys_mask() -> u32 {
 pub fn is_primary_monitor_fullscreen(exclude_hwnd: isize) -> bool {
     unsafe {
         let mut quns: i32 = 0;
-        if SHQueryUserNotificationState(&mut quns) == 0
-            && (quns == QUNS_RUNNING_D3D_FULL_SCREEN || quns == QUNS_PRESENTATION_MODE)
-        {
+        // Only hide for true exclusive D3D fullscreen games/videos — NOT QUNS_PRESENTATION_MODE,
+        // which triggers during screen sharing in Teams/Zoom/Meet and would hide the notch from viewers!
+        if SHQueryUserNotificationState(&mut quns) == 0 && quns == QUNS_RUNNING_D3D_FULL_SCREEN {
             return true;
         }
 

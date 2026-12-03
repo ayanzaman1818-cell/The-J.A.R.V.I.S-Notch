@@ -49,10 +49,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT, VK_SPACE, VK_Z,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WS_CLIPCHILDREN,
-    WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WDA_NONE, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 use wry::http::{header::CONTENT_TYPE, Response};
@@ -143,7 +144,10 @@ fn apply_overlay_styles(hwnd: HWND, ignore_cursor: bool) {
         let vis_bit = cur_style & (WS_VISIBLE as isize);
         let desired_style: isize =
             ((WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN) as isize) | vis_bit;
+        let cur_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let preserve_noredir = (cur_ex as u32) & WS_EX_NOREDIRECTIONBITMAP;
         let desired_ex: isize = ((WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST)
+            | preserve_noredir
             | if ignore_cursor {
                 WS_EX_TRANSPARENT | WS_EX_LAYERED
             } else {
@@ -154,9 +158,13 @@ fn apply_overlay_styles(hwnd: HWND, ignore_cursor: bool) {
         if style_changed {
             SetWindowLongPtrW(hwnd, GWL_STYLE, desired_style);
         }
-        let cur_ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         if cur_ex != desired_ex {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
+            if ignore_cursor {
+                // Initialize layered window opacity to 255 so DXGI / WGC / BitBlt screen-share
+                // capturers always render the notch instead of skipping an uninitialized layered surface.
+                let _ = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+            }
         }
         if style_changed {
             SetWindowPos(
@@ -306,6 +314,8 @@ fn main() {
             // Strip tao's WS_CAPTION/WS_THICKFRAME/WS_SYSMENU & WS_EX_APPWINDOW into a pure
             // borderless WS_POPUP + WS_EX_TOOLWINDOW overlay FIRST, then size once to 920x540!
             apply_overlay_styles(hwnd, true);
+            // Explicitly allow all screen-sharing & capture tools (Discord, Meet, Zoom, OBS) to see the notch.
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_NONE);
             SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
