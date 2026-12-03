@@ -675,7 +675,7 @@ class WakeWordListener:
             "$eng = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0]); "
             "$gb = New-Object System.Speech.Recognition.GrammarBuilder; "
             "$gb.Culture = $recs[0].Culture; "
-            "$choices = New-Object System.Speech.Recognition.Choices(@('hey jarvis','ok jarvis','okay jarvis')); "
+            "$choices = New-Object System.Speech.Recognition.Choices(@('jarvis','hey jarvis','ok jarvis','okay jarvis')); "
             "$gb.Append($choices); "
             "$gWake = New-Object System.Speech.Recognition.Grammar($gb); "
             "$gWake.Name = 'wake'; "
@@ -692,9 +692,13 @@ class WakeWordListener:
             "Write-Output 'WAKE_READY'; [Console]::Out.Flush(); "
             "while ($true) { "
             "  $res = $eng.Recognize([TimeSpan]::FromSeconds(3)); "
-            "  if ($res -and $res.Grammar -and $res.Grammar.Name -eq 'wake' -and $res.Confidence -ge 0.76) { "
-            "    Write-Output ('WAKE|' + [math]::Round($res.Confidence, 2) + '|' + $res.Text); "
-            "    [Console]::Out.Flush(); "
+            "  if ($res -and $res.Grammar -and $res.Grammar.Name -eq 'wake') { "
+            "    $txt = $res.Text.ToLower(); "
+            "    $minConf = if ($txt -eq 'jarvis') { 0.84 } else { 0.74 }; "
+            "    if ($res.Confidence -ge $minConf) { "
+            "      Write-Output ('WAKE|' + [math]::Round($res.Confidence, 2) + '|' + $res.Text); "
+            "      [Console]::Out.Flush(); "
+            "    } "
             "  } "
             "}"
         )
@@ -863,6 +867,404 @@ def record_command_with_vad(
 
 
 # ---------------------------------------------------------------------------
+# Instant Apple-Style Confirmation Chimes (<2ms via Win32 winsound)
+# ---------------------------------------------------------------------------
+def _ensure_chime_wav(kind: str) -> Path:
+    import math
+    import struct
+
+    chime_dir = Path(__file__).resolve().parent.parent / ".cache" / "chimes"
+    chime_dir.mkdir(parents=True, exist_ok=True)
+    path = chime_dir / f"jarvis_{kind}.wav"
+    if path.is_file() and path.stat().st_size > 100:
+        return path
+
+    sr = 22050
+    if kind == "wake":
+        # Crisp warm two-tone rising chime (D5 -> A5, ~145ms total)
+        tones = [(587.33, 0.0, 0.075, 0.22), (880.0, 0.055, 0.145, 0.20)]
+        dur = 0.155
+    else:
+        # Subtle glass confirmation tick (C6, ~85ms)
+        tones = [(1046.5, 0.0, 0.085, 0.17)]
+        dur = 0.092
+
+    n_samples = int(sr * dur)
+    samples = bytearray()
+    for i in range(n_samples):
+        t = i / sr
+        val = 0.0
+        for freq, t0, t1, amp in tones:
+            if t0 <= t <= t1:
+                lt = t - t0
+                span = t1 - t0
+                env = min(1.0, lt / 0.006) * math.exp(-lt / (span * 0.42))
+                val += amp * env * (0.82 * math.sin(2.0 * math.pi * freq * lt) + 0.18 * math.sin(4.0 * math.pi * freq * lt))
+        s16 = max(-32767, min(32767, int(val * 32767.0)))
+        samples.extend(struct.pack("<h", s16))
+
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(bytes(samples))
+    return path
+
+
+def play_chime(kind: str = "wake") -> None:
+    """Play a crisp low-latency confirmation chime asynchronously (<2ms)."""
+    if os.name != "nt":
+        return
+    try:
+        import winsound
+
+        p = _ensure_chime_wav(kind)
+        winsound.PlaySound(str(p), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Auto-Indexed Local Windows App Launcher & Window Controller (<30ms, Zero LLM)
+# ---------------------------------------------------------------------------
+_APP_INDEX_LOCK = threading.Lock()
+_APP_INDEX: dict[str, tuple[str, str]] = {}  # lower_name -> (display_name, launch_target)
+_APP_INDEX_READY = False
+
+_BUILTIN_SITES: dict[str, tuple[str, str]] = {
+    "youtube": ("YouTube", "https://www.youtube.com"),
+    "github": ("GitHub", "https://github.com"),
+    "gmail": ("Gmail", "https://mail.google.com"),
+    "google": ("Google", "https://www.google.com"),
+    "chatgpt": ("ChatGPT", "https://chatgpt.com"),
+    "claude": ("Claude", "https://claude.ai"),
+    "reddit": ("Reddit", "https://www.reddit.com"),
+    "twitter": ("X", "https://x.com"),
+    "x": ("X", "https://x.com"),
+    "instagram": ("Instagram", "https://www.instagram.com"),
+    "netflix": ("Netflix", "https://www.netflix.com"),
+    "twitch": ("Twitch", "https://www.twitch.tv"),
+    "linkedin": ("LinkedIn", "https://www.linkedin.com"),
+    "notion": ("Notion", "https://www.notion.so"),
+    "figma": ("Figma", "https://www.figma.com"),
+    "google drive": ("Google Drive", "https://drive.google.com"),
+    "drive": ("Google Drive", "https://drive.google.com"),
+    "google calendar": ("Google Calendar", "https://calendar.google.com"),
+    "calendar": ("Google Calendar", "https://calendar.google.com"),
+}
+
+_APP_ALIASES: dict[str, list[str]] = {
+    "visual studio code": ["vs code", "vscode", "code"],
+    "google chrome": ["chrome"],
+    "microsoft edge": ["edge"],
+    "file explorer": ["explorer", "files"],
+    "windows terminal": ["terminal", "wt"],
+    "task manager": ["taskmgr"],
+    "command prompt": ["cmd"],
+    "control panel": ["control"],
+    "settings": ["windows settings", "pc settings"],
+    "calculator": ["calc"],
+    "notepad": ["notes"],
+    "whatsapp": ["whats app", "what's up"],
+    "spotify": ["spot if i", "music"],
+    "discord": ["this cord"],
+}
+
+
+def _build_app_index() -> dict[str, tuple[str, str]]:
+    idx: dict[str, tuple[str, str]] = {}
+
+    # 1. Built-in Windows system commands & user folders
+    home = Path.home()
+    builtins: list[tuple[str, str, str]] = [
+        ("settings", "Settings", "ms-settings:"),
+        ("calculator", "Calculator", "calc.exe"),
+        ("notepad", "Notepad", "notepad.exe"),
+        ("paint", "Paint", "mspaint.exe"),
+        ("task manager", "Task Manager", "taskmgr.exe"),
+        ("control panel", "Control Panel", "control.exe"),
+        ("file explorer", "File Explorer", "explorer.exe"),
+        ("explorer", "File Explorer", "explorer.exe"),
+        ("terminal", "Terminal", "wt.exe"),
+        ("windows terminal", "Windows Terminal", "wt.exe"),
+        ("command prompt", "Command Prompt", "cmd.exe"),
+        ("powershell", "PowerShell", "powershell.exe"),
+        ("recycle bin", "Recycle Bin", "shell:RecycleBinFolder"),
+        ("downloads", "Downloads", str(home / "Downloads")),
+        ("desktop", "Desktop", str(home / "Desktop")),
+        ("documents", "Documents", str(home / "Documents")),
+        ("pictures", "Pictures", str(home / "Pictures")),
+    ]
+    for key, disp, target in builtins:
+        idx[key] = (disp, target)
+
+    # 2. Windows Start Menu .lnk shortcuts
+    menu_roots = [
+        Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+        Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+    ]
+    for root in menu_roots:
+        if not root.is_dir():
+            continue
+        try:
+            for lnk in root.rglob("*.lnk"):
+                stem = lnk.stem.strip()
+                low = stem.lower()
+                if not low or any(skip in low for skip in ("uninstall", "readme", "help", "license", "documentation")):
+                    continue
+                idx[low] = (stem, str(lnk))
+        except Exception:
+            pass
+
+    # 3. Microsoft Store / UWP Apps via Get-StartApps
+    if os.name == "nt":
+        try:
+            out = subprocess.check_output(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    "Get-StartApps | Select-Object Name,AppID | ConvertTo-Json -Compress",
+                ],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=6.0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            items = json.loads(out or "[]")
+            if isinstance(items, dict):
+                items = [items]
+            for it in items:
+                name = str(it.get("Name") or "").strip()
+                appid = str(it.get("AppID") or "").strip()
+                low = name.lower()
+                if not low or not appid or any(skip in low for skip in ("uninstall", "readme", "help")):
+                    continue
+                if low not in idx:
+                    idx[low] = (name, f"shell:AppsFolder\\{appid}")
+        except Exception:
+            pass
+
+    # 4. Wire spoken aliases onto matched apps
+    for canonical, aliases in _APP_ALIASES.items():
+        target_entry = idx.get(canonical)
+        if target_entry is None:
+            for k, v in idx.items():
+                if canonical in k:
+                    target_entry = v
+                    break
+        if target_entry is not None:
+            for al in aliases:
+                idx.setdefault(al, target_entry)
+
+    return idx
+
+
+def warm_app_index_async() -> None:
+    """Warm the local Windows app index in the background so 'open <app>' is instant (<30ms)."""
+    def _worker() -> None:
+        global _APP_INDEX, _APP_INDEX_READY
+        built = _build_app_index()
+        with _APP_INDEX_LOCK:
+            _APP_INDEX = built
+            _APP_INDEX_READY = True
+
+    threading.Thread(target=_worker, name="jarvis-app-index", daemon=True).start()
+
+
+def _get_app_index() -> dict[str, tuple[str, str]]:
+    global _APP_INDEX, _APP_INDEX_READY
+    with _APP_INDEX_LOCK:
+        if _APP_INDEX_READY:
+            return _APP_INDEX
+    built = _build_app_index()
+    with _APP_INDEX_LOCK:
+        _APP_INDEX = built
+        _APP_INDEX_READY = True
+        return _APP_INDEX
+
+
+def launch_app_fast(query: str) -> tuple[bool, str]:
+    """Launch an installed app, folder, or website in <30ms with fuzzy matching."""
+    import difflib
+    import webbrowser
+
+    q = re.sub(r"^(?:the\s+|my\s+)", "", (query or "").strip().lower())
+    q = re.sub(r"\s+app$", "", q).strip()
+    if not q:
+        return False, ""
+
+    # 1. Explicit URL / domain (e.g. "github.com")
+    if re.match(r"^[a-z0-9-]+(\.[a-z]{2,})(/.*)?$", q):
+        webbrowser.open(f"https://{q}")
+        return True, f"Opened {q}"
+
+    # 2. Installed apps & folders (exact -> substring -> fuzzy)
+    idx = _get_app_index()
+    match: tuple[str, str] | None = idx.get(q)
+    if match is None:
+        # Substring match (prefer shortest matching app name)
+        subs = [(len(k), v) for k, v in idx.items() if q in k]
+        if subs:
+            subs.sort(key=lambda x: x[0])
+            match = subs[0][1]
+    if match is None and q in _BUILTIN_SITES:
+        disp, url = _BUILTIN_SITES[q]
+        webbrowser.open(url)
+        return True, f"Opened {disp}"
+    if match is None:
+        close = difflib.get_close_matches(q, list(idx.keys()), n=1, cutoff=0.64)
+        if close:
+            match = idx[close[0]]
+    if match is None:
+        close_site = difflib.get_close_matches(q, list(_BUILTIN_SITES.keys()), n=1, cutoff=0.72)
+        if close_site:
+            disp, url = _BUILTIN_SITES[close_site[0]]
+            webbrowser.open(url)
+            return True, f"Opened {disp}"
+
+    if match is None:
+        return False, ""
+
+    disp, target = match
+    try:
+        if target.startswith("http://") or target.startswith("https://"):
+            webbrowser.open(target)
+        elif target.startswith("shell:"):
+            subprocess.Popen(
+                ["explorer.exe", target],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        else:
+            os.startfile(target)  # type: ignore[attr-defined]
+        return True, f"Opened {disp}"
+    except Exception:
+        return False, ""
+
+
+def _find_windows_matching(query: str) -> list[tuple[int, str]]:
+    """Return list of (hwnd, title) for visible top-level windows matching query."""
+    if os.name != "nt":
+        return []
+    q = (query or "").strip().lower()
+    if not q:
+        return []
+    user32 = ctypes.windll.user32
+    results: list[tuple[int, str]] = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def _cb(hwnd: int, _lp: int) -> bool:
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        title = buf.value.strip()
+        if title and q in title.lower():
+            results.append((hwnd, title))
+        return True
+
+    user32.EnumWindows(_cb, 0)
+    return results
+
+
+def focus_app_fast(query: str) -> tuple[bool, str]:
+    """Bring a running app window to the foreground in <20ms."""
+    wins = _find_windows_matching(query)
+    if not wins:
+        return False, ""
+    hwnd, title = wins[0]
+    try:
+        user32 = ctypes.windll.user32
+        SW_RESTORE = 9
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, SW_RESTORE)
+        user32.SetForegroundWindow(hwnd)
+        return True, f"Switched to {title[:28]}"
+    except Exception:
+        return False, ""
+
+
+def close_app_fast(query: str) -> tuple[bool, str]:
+    """Gracefully close matching app window(s) via WM_CLOSE in <20ms."""
+    wins = _find_windows_matching(query)
+    if not wins:
+        return False, ""
+    try:
+        user32 = ctypes.windll.user32
+        WM_CLOSE = 0x0010
+        for hwnd, _title in wins[:3]:
+            user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+        return True, f"Closed {query.strip().title()}"
+    except Exception:
+        return False, ""
+
+
+def open_web_search_fast(query: str, *, engine: str = "google") -> tuple[bool, str]:
+    import urllib.parse
+    import webbrowser
+
+    q = (query or "").strip()
+    if not q:
+        return False, ""
+    enc = urllib.parse.quote_plus(q)
+    if engine == "youtube":
+        webbrowser.open(f"https://www.youtube.com/results?search_query={enc}")
+        return True, f"YouTube: {q[:28]}"
+    webbrowser.open(f"https://www.google.com/search?q={enc}")
+    return True, f"Searched: {q[:28]}"
+
+
+def set_brightness_fast(pct: int | None = None, *, delta: int = 0) -> tuple[bool, str]:
+    if os.name != "nt":
+        return False, ""
+    try:
+        if pct is not None:
+            val = max(5, min(100, int(pct)))
+            cmd = f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {val})"
+            lbl = f"Brightness {val}%"
+        else:
+            cmd = (
+                "$cur = (Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightness).CurrentBrightness; "
+                f"$nxt = [math]::Max(5, [math]::Min(100, $cur + ({int(delta)}))); "
+                "(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, $nxt)"
+            )
+            lbl = "Brightness up" if delta > 0 else "Brightness down"
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return True, lbl
+    except Exception:
+        return False, ""
+
+
+def take_screenshot_fast() -> tuple[bool, str]:
+    """Trigger Windows Snipping Tool overlay (Win+Shift+S) in <10ms."""
+    if os.name != "nt":
+        return False, ""
+    try:
+        user32 = ctypes.windll.user32
+        VK_LWIN, VK_SHIFT, VK_S = 0x5B, 0x10, 0x53
+        KEYEVENTF_KEYUP = 0x0002
+        for vk in (VK_LWIN, VK_SHIFT, VK_S):
+            user32.keybd_event(vk, 0, 0, 0)
+        for vk in (VK_S, VK_SHIFT, VK_LWIN):
+            user32.keybd_event(vk, 0, KEYEVENTF_KEYUP, 0)
+        return True, "Snipping Tool"
+    except Exception:
+        return False, ""
+
+
+# ---------------------------------------------------------------------------
 # Instant Local Fast-Path Voice Command Parser (<50ms, Zero LLM Wait)
 # ---------------------------------------------------------------------------
 def parse_fast_command(text: str) -> dict[str, Any] | None:
@@ -917,18 +1319,68 @@ def parse_fast_command(text: str) -> dict[str, Any] | None:
     if re.search(r"\b(volume\s+down|turn\s+(?:the\s+)?volume\s+down|quieter)\b", low):
         return {"action": "volume_delta", "delta": -0.12, "label": "Volume down"}
 
+    # Brightness controls
+    m_bri = re.search(r"\b(?:set\s+)?brightness\s+(?:to\s+)?(\d{1,3})\s*%?", low)
+    if m_bri:
+        pct = max(5, min(100, int(m_bri.group(1))))
+        return {"action": "brightness_set", "val": pct, "label": f"Brightness {pct}%"}
+    if re.search(r"\b(brightness\s+up|turn\s+(?:the\s+)?brightness\s+up|brighter)\b", low):
+        return {"action": "brightness_delta", "delta": 15, "label": "Brightness up"}
+    if re.search(r"\b(brightness\s+down|turn\s+(?:the\s+)?brightness\s+down|dimmer)\b", low):
+        return {"action": "brightness_delta", "delta": -15, "label": "Brightness down"}
+
+    # Screenshot / Snip
+    if re.search(r"\b(take\s+a\s+screenshot|screenshot|snip\s+screen|take\s+a\s+snip)\b", low):
+        return {"action": "screenshot", "label": "Snipping Tool"}
+
     # Lock PC
     if re.search(r"\block\s+(?:my\s+)?(?:pc|computer|screen)\b", low):
         return {"action": "pc_lock", "label": "Locking PC"}
 
-    # Notch navigation
+    # Notch navigation (check BEFORE generic app open/close!)
     if re.search(r"\bopen\s+(?:the\s+)?(?:dashboard|notch)\b", low):
         return {"action": "nav", "page": "dashboard", "label": "Opened Dashboard"}
     if re.search(r"\bopen\s+(?:the\s+)?(?:lyrics|karaoke)\b", low):
         return {"action": "nav", "page": "lyrics", "label": "Opened Lyrics"}
     if re.search(r"\bopen\s+(?:the\s+)?chat\b", low):
         return {"action": "nav", "page": "chat", "label": "Opened Chat"}
+    if re.search(r"\bopen\s+(?:the\s+)?voice(?:\s+studio)?\b", low):
+        return {"action": "nav", "page": "voice", "label": "Opened VoiceOS"}
     if re.search(r"\b(?:close|hide)\s+(?:the\s+)?notch\b", low):
         return {"action": "nav", "page": "idle", "label": "Closed Notch"}
+
+    # Instant Web / YouTube Search
+    m_yt = re.match(r"^(?:search\s+youtube\s+(?:for\s+)?|youtube\s+search\s+(?:for\s+)?)(.+)$", clean, re.IGNORECASE)
+    if m_yt:
+        q = m_yt.group(1).strip()
+        if q:
+            return {"action": "web_search", "engine": "youtube", "query": q, "label": f"YouTube: {q[:26]}"}
+    m_web = re.match(r"^(?:google|search\s+(?:google\s+)?(?:for\s+)?)(.+)$", clean, re.IGNORECASE)
+    if m_web:
+        q = m_web.group(1).strip()
+        if q:
+            return {"action": "web_search", "engine": "google", "query": q, "label": f"Google: {q[:26]}"}
+
+    # Instant Switch / Focus running window
+    m_focus = re.match(r"^(?:switch\s+to|focus|show)\s+(.+)$", clean, re.IGNORECASE)
+    if m_focus:
+        target = m_focus.group(1).strip()
+        if target and len(target.split()) <= 4:
+            return {"action": "app_focus", "query": target, "label": f"Focus {target[:28]}"}
+
+    # Instant Close running app
+    m_close = re.match(r"^(?:close|quit|exit)\s+(.+)$", clean, re.IGNORECASE)
+    if m_close:
+        target = m_close.group(1).strip()
+        if target and len(target.split()) <= 4:
+            return {"action": "app_close", "query": target, "label": f"Closed {target[:28]}"}
+
+    # Instant Open / Launch app, folder, or website
+    m_open = re.match(r"^(?:open|launch|start|run)\s+(.+)$", clean, re.IGNORECASE)
+    if m_open:
+        target = m_open.group(1).strip()
+        # Keep multi-step/complex sentences (e.g. "open spotify and play jazz") for the AI agent
+        if target and len(target.split()) <= 4 and " and " not in target.lower():
+            return {"action": "app_open", "query": target, "label": f"Opened {target[:28]}"}
 
     return None

@@ -139,8 +139,10 @@ class _RustNotchRuntime:
         self._voice_last_text = ""
         self._voice_rec = NativeMicRecorder("jarvis_orb")
 
-        # Native VoiceOS Global Dictation, In-Place Rewrite & Hands-Free "Hey JARVIS" Wake Word
-        from services.voiceos import WakeWordListener, load_voiceos_state
+        # Native VoiceOS Global Dictation, In-Place Rewrite & Hands-Free "JARVIS" Wake Word
+        from services.voiceos import WakeWordListener, load_voiceos_state, warm_app_index_async
+
+        warm_app_index_async()
 
         self._dictate_recording = False
         self._dictate_phase = "idle"  # idle | listening | polishing | done | error
@@ -1129,7 +1131,14 @@ class _RustNotchRuntime:
     # AI Chat, Screen-See, File-Ask & Voice Orb
     # ------------------------------------------------------------------
     async def run_chat_async(
-        self, query: str, *, with_screen: bool = False, file_path: str = "", speak_reply: bool = False
+        self,
+        query: str,
+        *,
+        with_screen: bool = False,
+        file_path: str = "",
+        speak_reply: bool = False,
+        fast_voice: bool = False,
+        force_cloud: bool = False,
     ) -> str:
         from brain.agent import respond as brain_respond
 
@@ -1162,7 +1171,17 @@ class _RustNotchRuntime:
             job_queue=self.job_queue,
             user_id=self.owner_id,
         )
-        reply = str(await brain_respond(ctx, query, media_bytes=media_bytes, mime_type=mime_type) or "")
+        reply = str(
+            await brain_respond(
+                ctx,
+                query,
+                media_bytes=media_bytes,
+                mime_type=mime_type,
+                fast_voice=fast_voice,
+                force_cloud=force_cloud,
+            )
+            or ""
+        )
         if speak_reply and reply:
             try:
                 from services import voice as voice_svc
@@ -1173,9 +1192,23 @@ class _RustNotchRuntime:
         return reply
 
     def run_chat_sync(
-        self, query: str, *, with_screen: bool = False, file_path: str = "", speak_reply: bool = False
+        self,
+        query: str,
+        *,
+        with_screen: bool = False,
+        file_path: str = "",
+        speak_reply: bool = False,
+        fast_voice: bool = False,
+        force_cloud: bool = False,
     ) -> str:
-        coro = self.run_chat_async(query, with_screen=with_screen, file_path=file_path, speak_reply=speak_reply)
+        coro = self.run_chat_async(
+            query,
+            with_screen=with_screen,
+            file_path=file_path,
+            speak_reply=speak_reply,
+            fast_voice=fast_voice,
+            force_cloud=force_cloud,
+        )
         if self._loop and self._loop.is_running():
             fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
             return str(fut.result(timeout=90.0) or "")
@@ -1232,7 +1265,13 @@ class _RustNotchRuntime:
                     self._voice_status = (
                         f"Screen + Heard: {text[:36]}" if use_screen else f"Heard: {text[:45]}"
                     )
-                    reply = self.run_chat_sync(text, with_screen=use_screen, speak_reply=speak_out)
+                    reply = self.run_chat_sync(
+                        text,
+                        with_screen=use_screen,
+                        speak_reply=speak_out,
+                        fast_voice=True,
+                        force_cloud=True,
+                    )
                     self._voice_last_text = reply
                     self._voice_status = "Ready"
                     voiceos_svc.append_voiceos_history(text, mode="agent", style="agent")
@@ -1291,6 +1330,7 @@ class _RustNotchRuntime:
         if fast is not None:
             act = fast.get("action")
             label = str(fast.get("label") or "Done")
+            handled = True
             if act == "media":
                 self._push_ui_cmd({"cmd": "media", "action": fast["media"]})
             elif act == "volume_mute":
@@ -1299,6 +1339,18 @@ class _RustNotchRuntime:
                 self._push_ui_cmd({"cmd": "set_volume", "val": float(fast["val"])})
             elif act == "volume_delta":
                 self._push_ui_cmd({"cmd": "volume_delta", "delta": float(fast["delta"])})
+            elif act == "brightness_set":
+                handled, lbl = voiceos_svc.set_brightness_fast(int(fast["val"]))
+                if lbl:
+                    label = lbl
+            elif act == "brightness_delta":
+                handled, lbl = voiceos_svc.set_brightness_fast(None, delta=int(fast["delta"]))
+                if lbl:
+                    label = lbl
+            elif act == "screenshot":
+                handled, lbl = voiceos_svc.take_screenshot_fast()
+                if lbl:
+                    label = lbl
             elif act == "timer_start":
                 self._clock.start_quick_timer(int(fast["seconds"]), label=str(fast.get("timer_label") or "Voice Timer"))
             elif act == "timer_stop":
@@ -1318,16 +1370,36 @@ class _RustNotchRuntime:
                     pass
             elif act == "nav":
                 self._push_ui_cmd({"cmd": "nav", "page": str(fast["page"])})
+            elif act == "web_search":
+                handled, lbl = voiceos_svc.open_web_search_fast(
+                    str(fast["query"]), engine=str(fast.get("engine") or "google")
+                )
+                if lbl:
+                    label = lbl
+            elif act == "app_open":
+                handled, lbl = voiceos_svc.launch_app_fast(str(fast["query"]))
+                if lbl:
+                    label = lbl
+            elif act == "app_close":
+                handled, lbl = voiceos_svc.close_app_fast(str(fast["query"]))
+                if lbl:
+                    label = lbl
+            elif act == "app_focus":
+                handled, lbl = voiceos_svc.focus_app_fast(str(fast["query"]))
+                if lbl:
+                    label = lbl
 
-            voiceos_svc.append_voiceos_history(clean, mode="command", style="instant")
-            self._voiceos_cache = voiceos_svc.load_voiceos_state()
-            self._dictate_mode = "command"
-            self._dictate_phase = "done"
-            self._dictate_preview = label[:44]
-            self._dictate_done_until = time.time() + 1.8
-            return
+            if handled:
+                voiceos_svc.play_chime("done")
+                voiceos_svc.append_voiceos_history(clean, mode="command", style="instant")
+                self._voiceos_cache = voiceos_svc.load_voiceos_state()
+                self._dictate_mode = "command"
+                self._dictate_phase = "done"
+                self._dictate_preview = label[:44]
+                self._dictate_done_until = time.time() + 1.8
+                return
 
-        # Full J.A.R.V.I.S AI Agent (auto screen-context + spoken reply + Notch toast)
+        # Complex Voice Command -> Fast Cloud Router (bypasses slow local iGPU!)
         self._dictate_mode = "command"
         self._dictate_phase = "polishing"
         self._dictate_preview = f"Ask: {clean[:34]}"
@@ -1339,7 +1411,13 @@ class _RustNotchRuntime:
             else (False if sc_mode == "off" else voiceos_svc.needs_screen_context(clean))
         )
         speak_out = bool(st.get("speak_reply", True))
-        reply = self.run_chat_sync(clean, with_screen=use_screen, speak_reply=speak_out)
+        reply = self.run_chat_sync(
+            clean,
+            with_screen=use_screen,
+            speak_reply=speak_out,
+            fast_voice=True,
+            force_cloud=True,
+        )
         self._voice_last_text = reply
         self._voice_status = "Ready"
         voiceos_svc.append_voiceos_history(clean, mode="command", style="agent")
@@ -1366,8 +1444,9 @@ class _RustNotchRuntime:
 
                 self._dictate_mode = "command"
                 self._dictate_phase = "listening"
-                self._dictate_preview = "Hey JARVIS — Listening..."
-                self._push_ui_cmd({"cmd": "play_wav", "name": "ios_wheel_tick_v2.wav"})
+                self._dictate_preview = "JARVIS — Listening..."
+                voiceos_svc.play_chime("wake")
+                time.sleep(0.11)
 
                 wav_bytes = voiceos_svc.record_command_with_vad(
                     max_seconds=9.0,

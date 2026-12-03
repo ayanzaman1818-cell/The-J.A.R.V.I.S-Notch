@@ -130,6 +130,7 @@ async def respond(
     media_bytes: bytes | None = None,
     mime_type: str | None = None,
     fast_voice: bool = False,
+    force_cloud: bool = False,
 ) -> str:
     request_started = time.perf_counter()
     user_id = getattr(ctx, "user_id", None) or ctx.chat_id
@@ -175,7 +176,10 @@ async def respond(
                 # On live voice calls (fast_voice=True), route directly to the ultra-low-latency model
                 # only when using cloud models; if the user selected a local LM Studio model, keep it on LM Studio.
                 from brain.gemini import is_local_model
-                if is_local_model(config.LLM_MODEL):
+                if force_cloud and fast_voice and config.GEMINI_API_KEY:
+                    fb = config.LLM_FALLBACK_MODEL or ""
+                    step_model = fb if (fb and not is_local_model(fb)) else "gemini-2.5-flash-lite"
+                elif is_local_model(config.LLM_MODEL):
                     step_model = config.LLM_MODEL
                 elif fast_voice and config.LLM_FALLBACK_MODEL:
                     step_model = config.LLM_FALLBACK_MODEL
