@@ -295,6 +295,46 @@ def get_battery_status() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+_IGNORED_MIC_PROCS = frozenset(
+    {
+        "powershell",
+        "powershell.exe",
+        "pwsh",
+        "pwsh.exe",
+        "python",
+        "python.exe",
+        "pythonw",
+        "pythonw.exe",
+        "jarvis-notch",
+        "jarvis-notch.exe",
+        "jarvis-notch-live",
+        "jarvis-notch-live.exe",
+    }
+)
+
+
+def _is_ignored_mic_pid(pid: int) -> bool:
+    if not pid or os.name != "nt":
+        return False
+    try:
+        k32 = ctypes.windll.kernel32
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        h = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not h:
+            return False
+        try:
+            buf = ctypes.create_unicode_buffer(260)
+            size = ctypes.c_uint(260)
+            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                base = os.path.basename(buf.value).lower()
+                return base in _IGNORED_MIC_PROCS
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        pass
+    return False
+
+
 def _is_coreaudio_mic_active() -> bool:
     """Hardware-level (<0.5ms) CoreAudio eCapture IAudioSessionManager2 check for ANY active microphone stream."""
     apis = _get_win32_apis()
@@ -357,11 +397,24 @@ def _is_coreaudio_mic_active() -> bool:
                         ctrl_p = c_void_p()
                         if sget_fn(se_p, j, byref(ctrl_p)) == 0 and ctrl_p:
                             ctvt = ctypes.cast(ctypes.cast(ctrl_p, POINTER(c_void_p))[0], POINTER(c_void_p))
+                            qi = ctypes.WINFUNCTYPE(HRESULT, c_void_p, POINTER(_GUID), POINTER(c_void_p))(ctvt[0])
                             gstate = ctypes.WINFUNCTYPE(HRESULT, c_void_p, POINTER(c_int))(ctvt[3])
                             rel_c = ctypes.WINFUNCTYPE(ctypes.c_ulong, c_void_p)(ctvt[2])
                             st = c_int(0)
                             if gstate(ctrl_p, byref(st)) == 0 and st.value == 1:  # AudioSessionStateActive == 1
-                                found_active = True
+                                ignored = False
+                                iid_c2 = _guid_from_str("{BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D}")
+                                c2_p = c_void_p()
+                                if qi(ctrl_p, byref(iid_c2), byref(c2_p)) == 0 and c2_p:
+                                    c2vt = ctypes.cast(ctypes.cast(c2_p, POINTER(c_void_p))[0], POINTER(c_void_p))
+                                    get_pid = ctypes.WINFUNCTYPE(HRESULT, c_void_p, POINTER(c_uint))(c2vt[14])
+                                    rel_c2 = ctypes.WINFUNCTYPE(ctypes.c_ulong, c_void_p)(c2vt[2])
+                                    pid = c_uint(0)
+                                    if get_pid(c2_p, byref(pid)) == 0 and _is_ignored_mic_pid(pid.value):
+                                        ignored = True
+                                    rel_c2(c2_p)
+                                if not ignored:
+                                    found_active = True
                             rel_c(ctrl_p)
                         if found_active:
                             break
@@ -463,6 +516,8 @@ def _scan_consent_store(device_name: str) -> tuple[bool, str]:
                                 clean = sub_name.split("#")[-1].replace(".exe", "").strip()
                                 if "_" in clean:
                                     clean = clean.split("_")[0]
+                                if device_name == "microphone" and clean.lower() in _IGNORED_MIC_PROCS:
+                                    return False, ""
                                 return True, clean or "App"
                         except FileNotFoundError:
                             pass

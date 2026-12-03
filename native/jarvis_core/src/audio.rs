@@ -7,7 +7,11 @@ use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
 use windows_sys::core::GUID;
+use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 const CLSID_MM_DEVICE_ENUMERATOR: GUID = GUID {
     data1: 0xBCDE0395,
@@ -39,6 +43,40 @@ const IID_IAUDIO_SESSION_MANAGER2: GUID = GUID {
     data3: 0x484F,
     data4: [0x8B, 0xC7, 0x2C, 0x65, 0x4C, 0x9A, 0x9B, 0x6F],
 };
+const IID_IAUDIO_SESSION_CONTROL2: GUID = GUID {
+    data1: 0xBFB7FF88,
+    data2: 0x7239,
+    data3: 0x4FC9,
+    data4: [0x8F, 0xA2, 0x07, 0xC9, 0x50, 0xBE, 0x9C, 0x6D],
+};
+
+unsafe fn is_ignored_mic_process(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+    if h.is_null() {
+        return false;
+    }
+    let mut buf = [0u16; 260];
+    let mut len: u32 = buf.len() as u32;
+    let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+    CloseHandle(h);
+    if ok == 0 || len == 0 {
+        return false;
+    }
+    let full = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+    let base = full.rsplit(['\\', '/']).next().unwrap_or(&full);
+    matches!(
+        base,
+        "powershell.exe"
+            | "pwsh.exe"
+            | "python.exe"
+            | "pythonw.exe"
+            | "jarvis-notch.exe"
+            | "jarvis-notch-live.exe"
+    )
+}
 
 #[inline]
 unsafe fn vtable(obj: *mut c_void) -> *const *const c_void {
@@ -287,11 +325,29 @@ pub fn is_mic_capture_active() -> bool {
                         let mut ctrl_p: *mut c_void = null_mut();
                         if sget_fn(se_p, j, &mut ctrl_p) == 0 && !ctrl_p.is_null() {
                             let ctvt = vtable(ctrl_p);
+                            let qi: extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32 =
+                                std::mem::transmute(*ctvt.add(0));
                             let gstate: extern "system" fn(*mut c_void, *mut i32) -> i32 =
                                 std::mem::transmute(*ctvt.add(3));
                             let mut st: i32 = 0;
                             if gstate(ctrl_p, &mut st) == 0 && st == 1 {
-                                active = true;
+                                let mut ignored = false;
+                                let mut ctrl2_p: *mut c_void = null_mut();
+                                if qi(ctrl_p, &IID_IAUDIO_SESSION_CONTROL2, &mut ctrl2_p) == 0
+                                    && !ctrl2_p.is_null()
+                                {
+                                    let c2vt = vtable(ctrl2_p);
+                                    let get_pid: extern "system" fn(*mut c_void, *mut u32) -> i32 =
+                                        std::mem::transmute(*c2vt.add(14));
+                                    let mut pid: u32 = 0;
+                                    if get_pid(ctrl2_p, &mut pid) == 0 && is_ignored_mic_process(pid) {
+                                        ignored = true;
+                                    }
+                                    com_release(ctrl2_p);
+                                }
+                                if !ignored {
+                                    active = true;
+                                }
                             }
                             com_release(ctrl_p);
                         }
