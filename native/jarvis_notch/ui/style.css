@@ -229,6 +229,56 @@ html, body {
 .dict-tag.done { background: rgba(48, 209, 88, 0.16); border-color: rgba(48, 209, 88, 0.28); color: #30d158; }
 .dict-tag.polishing { background: rgba(191, 90, 242, 0.18); border-color: rgba(191, 90, 242, 0.30); color: #da8fff; }
 
+/* Apple-style Animated Green Tickmark Completion Pill */
+#pill-done {
+  justify-content: center;
+  padding: 0;
+}
+.done-tick-svg {
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 0 7px rgba(48, 209, 88, 0.55));
+}
+.done-tick-ring {
+  fill: rgba(48, 209, 88, 0.14);
+  stroke: #30d158;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 60;
+  stroke-dashoffset: 60;
+  transform-origin: 12px 12px;
+  transform: rotate(-90deg);
+}
+.done-tick-check {
+  fill: none;
+  stroke: #30d158;
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 22;
+  stroke-dashoffset: 22;
+}
+.done-tick-svg.animate {
+  animation: doneTickPop 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.done-tick-svg.animate .done-tick-ring {
+  animation: doneRingDraw 0.36s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.done-tick-svg.animate .done-tick-check {
+  animation: doneCheckDraw 0.28s cubic-bezier(0.22, 1, 0.36, 1) 0.17s forwards;
+}
+@keyframes doneTickPop {
+  0% { transform: scale(0.72); opacity: 0; }
+  55% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes doneRingDraw {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes doneCheckDraw {
+  to { stroke-dashoffset: 0; }
+}
+
 .status-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .status-dot.cyan { background: #38bdf8; }
 .status-dot.green { background: #30d158; }

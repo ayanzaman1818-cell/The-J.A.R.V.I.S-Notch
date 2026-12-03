@@ -1396,7 +1396,7 @@ class _RustNotchRuntime:
                 self._dictate_mode = "command"
                 self._dictate_phase = "done"
                 self._dictate_preview = label[:44]
-                self._dictate_done_until = time.time() + 1.8
+                self._dictate_done_until = time.time() + 1.05
                 return
 
         # Complex Voice Command -> Fast Cloud Router (bypasses slow local iGPU!)
@@ -1558,7 +1558,7 @@ class _RustNotchRuntime:
                     self._voiceos_cache = voiceos_svc.load_voiceos_state()
                     self._dictate_phase = "done"
                     self._dictate_preview = final_text.replace("\n", " ")[:44]
-                    self._dictate_done_until = time.time() + 1.65
+                    self._dictate_done_until = time.time() + 1.05
                 else:
                     self._dictate_phase = "idle"
                     self._dictate_preview = ""

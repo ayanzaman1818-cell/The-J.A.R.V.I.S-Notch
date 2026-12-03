@@ -10,6 +10,7 @@
     idle: [64, 0],
     hover: [132, 16],
     idle_dictate: [256, 30],
+    idle_done: [68, 30],
     idle_privacy: [122, 18],
     idle_lock: [134, 24],
     idle_color: [172, 26],
@@ -382,6 +383,7 @@
       const activePill =
         state === "hover" ? "pill-hover" :
         state === "idle_dictate" ? "pill-dictate" :
+        state === "idle_done" ? "pill-done" :
         state === "idle_privacy" ? "pill-privacy" :
         state === "idle_hud" ? "pill-hud" :
         state === "idle_lock" ? "pill-lock" :
@@ -397,7 +399,14 @@
       document.querySelectorAll(".pill-view").forEach((el) => {
         el.classList.toggle("hidden", el.id !== activePill);
       });
-      if (activePill === "pill-call") {
+      if (activePill === "pill-done" && stateChanged) {
+        const svg = document.getElementById("done-tick-svg");
+        if (svg) {
+          svg.classList.remove("animate");
+          void svg.getBoundingClientRect();
+          svg.classList.add("animate");
+        }
+      } else if (activePill === "pill-call") {
         document.getElementById("call-mute-btn").classList.toggle("hidden", state !== "hover_call");
       } else if (activePill === "pill-clock") {
         document.getElementById("clk-hover-lbl").classList.toggle("hidden", state !== "hover_clock");
@@ -859,22 +868,26 @@
       const dictShow = Boolean(dictLocalActive || (dictBe && dictBe.active));
       let desired = "idle";
       if (dictShow) {
-        desired = "idle_dictate";
         const ph = (dictBe && dictBe.active && dictBe.phase) ? dictBe.phase : dictLocalPhase;
         const md = (dictBe && dictBe.active && dictBe.mode) ? dictBe.mode : dictLocalMode;
-        const pv = (dictBe && dictBe.active && dictBe.preview) ? dictBe.preview : (md === "rewrite" ? "Rewrite selection..." : "Listening...");
-        const dDot = document.getElementById("dict-dot");
-        const dTxt = document.getElementById("dict-txt");
-        const dTag = document.getElementById("dict-tag");
-        if (dDot) dDot.className = `dict-dot ${ph === "listening" && md === "rewrite" ? "rewrite" : ph}`;
-        if (dTxt) dTxt.textContent = pv;
-        if (dTag) {
-          if (md === "command") {
-            dTag.textContent = ph === "done" ? "Done" : (ph === "polishing" ? "Running" : "Hey JARVIS");
-            dTag.className = `dict-tag ${ph === "done" ? "done" : (ph === "polishing" ? "polishing" : "")}`;
-          } else {
-            dTag.textContent = ph === "done" ? "Pasted" : (ph === "polishing" ? "AI Polish" : (md === "rewrite" ? "Rewrite" : "VoiceOS"));
-            dTag.className = `dict-tag ${ph === "done" ? "done" : (ph === "polishing" ? "polishing" : (md === "rewrite" ? "rewrite" : ""))}`;
+        if (ph === "done") {
+          desired = "idle_done";
+        } else {
+          desired = "idle_dictate";
+          const pv = (dictBe && dictBe.active && dictBe.preview) ? dictBe.preview : (md === "rewrite" ? "Rewrite selection..." : "Listening...");
+          const dDot = document.getElementById("dict-dot");
+          const dTxt = document.getElementById("dict-txt");
+          const dTag = document.getElementById("dict-tag");
+          if (dDot) dDot.className = `dict-dot ${ph === "listening" && md === "rewrite" ? "rewrite" : ph}`;
+          if (dTxt) dTxt.textContent = pv;
+          if (dTag) {
+            if (md === "command") {
+              dTag.textContent = ph === "polishing" ? "Running" : "JARVIS";
+              dTag.className = `dict-tag ${ph === "polishing" ? "polishing" : ""}`;
+            } else {
+              dTag.textContent = ph === "polishing" ? "AI Polish" : (md === "rewrite" ? "Rewrite" : "VoiceOS");
+              dTag.className = `dict-tag ${ph === "polishing" ? "polishing" : (md === "rewrite" ? "rewrite" : "")}`;
+            }
           }
         }
       } else if (nowMs < hudUntil) {
