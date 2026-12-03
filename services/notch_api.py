@@ -1422,10 +1422,11 @@ class _RustNotchRuntime:
         self._voice_status = "Ready"
         voiceos_svc.append_voiceos_history(clean, mode="command", style="agent")
         self._voiceos_cache = voiceos_svc.load_voiceos_state()
-        self._dictate_phase = "idle"
+        voiceos_svc.play_chime("done")
+        self._dictate_mode = "command"
+        self._dictate_phase = "done"
         self._dictate_preview = ""
-        if reply:
-            self.notify("J.A.R.V.I.S", reply.replace("\n", " ")[:180], source="Voice")
+        self._dictate_done_until = time.time() + 1.05
 
     def _on_wake_word(self, _phrase: str) -> None:
         """Triggered offline when Windows SAPI hears 'Hey JARVIS' / 'OK JARVIS'."""
