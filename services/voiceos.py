@@ -8,19 +8,23 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import ctypes
 import io
 import json
 import logging
+import math
 import os
 import queue
 import re
+import struct
+import subprocess
 import tempfile
 import threading
 import time
 import wave
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 log = logging.getLogger("jarvis.voiceos")
 
@@ -465,6 +469,7 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "duck_audio": True,
     "screen_ctx": "auto",  # auto | on | off
     "speak_reply": True,
+    "wake_word": True,  # Always-on offline "Hey JARVIS" hands-free commands
 }
 
 
@@ -507,7 +512,7 @@ def update_voiceos_settings(**kwargs: Any) -> dict[str, Any]:
                 st["settings"][k] = v
             elif k == "screen_ctx" and v in ("auto", "on", "off"):
                 st["settings"][k] = v
-            elif k in ("duck_audio", "speak_reply"):
+            elif k in ("duck_audio", "speak_reply", "wake_word"):
                 st["settings"][k] = bool(v)
         _save_voiceos_state(st)
         return dict(st["settings"])
@@ -610,3 +615,320 @@ async def rewrite_selected_text(selected_text: str, spoken_instruction: str) -> 
     except Exception:
         log.warning("VoiceOS rewrite failed, falling back to dictation", exc_info=True)
         return await polish_dictation(instr)
+
+
+# ---------------------------------------------------------------------------
+# Hands-Free "Hey JARVIS" Offline Wake-Word Listener (Windows SAPI 8.0)
+# ---------------------------------------------------------------------------
+_WAKE_PREFIX_RE = re.compile(r"^\s*(?:hey|ok|okay|yo|hi)?\s*j\.?a\.?r\.?v\.?i\.?s\.?[\s,:\-]*", re.IGNORECASE)
+
+
+def strip_wake_prefix(text: str) -> tuple[bool, str]:
+    """Return (had_wake_prefix, remainder) for 'Hey JARVIS, ...' utterances."""
+    raw = (text or "").strip()
+    m = _WAKE_PREFIX_RE.match(raw)
+    if not m:
+        return False, raw
+    return True, raw[m.end() :].strip()
+
+
+class WakeWordListener:
+    """Zero-cost, 100% offline Windows SAPI wake-word daemon ('Hey JARVIS' / 'OK JARVIS')."""
+
+    def __init__(self, on_wake: Callable[[str], None]) -> None:
+        self._on_wake = on_wake
+        self._stop = threading.Event()
+        self._paused = threading.Event()
+        self._proc: subprocess.Popen[str] | None = None
+        self._thread: threading.Thread | None = None
+        self._last_wake_ts = 0.0
+
+    def set_paused(self, paused: bool) -> None:
+        if paused:
+            self._paused.set()
+        else:
+            self._paused.clear()
+
+    def start(self) -> None:
+        if os.name != "nt":
+            return
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="jarvis-wake-word", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._proc is not None:
+            try:
+                self._proc.terminate()
+            except Exception:
+                pass
+            self._proc = None
+
+    def _run(self) -> None:
+        ps_script = (
+            "Add-Type -AssemblyName System.Speech; "
+            "$recs = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers(); "
+            "if (-not $recs -or $recs.Count -eq 0) { Write-Output 'NO_SAPI'; exit 1 }; "
+            "$eng = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0]); "
+            "$gb = New-Object System.Speech.Recognition.GrammarBuilder; "
+            "$gb.Culture = $recs[0].Culture; "
+            "$choices = New-Object System.Speech.Recognition.Choices(@('hey jarvis','ok jarvis','okay jarvis')); "
+            "$gb.Append($choices); "
+            "$gWake = New-Object System.Speech.Recognition.Grammar($gb); "
+            "$gWake.Name = 'wake'; "
+            "$gWake.Priority = 127; "
+            "$eng.LoadGrammar($gWake); "
+            "try { "
+            "$gDict = New-Object System.Speech.Recognition.DictationGrammar('grammar:dictation'); "
+            "$gDict.Name = 'bg'; $gDict.Weight = 0.45; $eng.LoadGrammar($gDict) "
+            "} catch {}; "
+            "$eng.BabbleTimeout = [TimeSpan]::FromSeconds(0); "
+            "$eng.InitialSilenceTimeout = [TimeSpan]::FromSeconds(0); "
+            "$eng.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(350); "
+            "$eng.SetInputToDefaultAudioDevice(); "
+            "Write-Output 'WAKE_READY'; [Console]::Out.Flush(); "
+            "while ($true) { "
+            "  $res = $eng.Recognize([TimeSpan]::FromSeconds(3)); "
+            "  if ($res -and $res.Grammar -and $res.Grammar.Name -eq 'wake' -and $res.Confidence -ge 0.76) { "
+            "    Write-Output ('WAKE|' + [math]::Round($res.Confidence, 2) + '|' + $res.Text); "
+            "    [Console]::Out.Flush(); "
+            "  } "
+            "}"
+        )
+        enc = base64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
+        while not self._stop.is_set():
+            try:
+                proc = subprocess.Popen(
+                    ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", enc],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    encoding="utf-8",
+                    errors="ignore",
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                self._proc = proc
+                if proc.stdout is None:
+                    break
+                for line in proc.stdout:
+                    if self._stop.is_set():
+                        break
+                    s = (line or "").strip()
+                    if s == "NO_SAPI":
+                        return
+                    if s.startswith("WAKE|"):
+                        now = time.monotonic()
+                        if self._paused.is_set() or (now - self._last_wake_ts) < 2.4:
+                            continue
+                        self._last_wake_ts = now
+                        parts = s.split("|", 2)
+                        phrase = parts[2] if len(parts) >= 3 else "hey jarvis"
+                        try:
+                            self._on_wake(phrase)
+                        except Exception:
+                            log.debug("Wake callback error", exc_info=True)
+                proc.wait(timeout=2)
+            except Exception:
+                log.debug("WakeWordListener loop error", exc_info=True)
+            finally:
+                if self._proc is not None:
+                    try:
+                        self._proc.terminate()
+                    except Exception:
+                        pass
+                    self._proc = None
+            if not self._stop.is_set():
+                time.sleep(2.0)
+
+
+# ---------------------------------------------------------------------------
+# Pure Win32 Streaming VAD Recorder (Auto-Stops After You Finish Speaking)
+# ---------------------------------------------------------------------------
+def record_command_with_vad(
+    *,
+    max_seconds: float = 9.0,
+    silence_seconds: float = 1.15,
+    initial_wait: float = 4.2,
+    stop_event: threading.Event | None = None,
+) -> bytes:
+    """Record 16kHz mono 16-bit WAV via Win32 winmm waveInOpen, auto-stopping on speech silence."""
+    if os.name != "nt":
+        return b""
+
+    winmm = ctypes.windll.winmm
+    WAVE_FORMAT_PCM = 1
+    WAVE_MAPPER = 0xFFFFFFFF
+    WHDR_DONE = 0x00000001
+
+    class _WAVEFORMATEX(ctypes.Structure):
+        _fields_ = [
+            ("wFormatTag", ctypes.c_ushort),
+            ("nChannels", ctypes.c_ushort),
+            ("nSamplesPerSec", ctypes.c_uint),
+            ("nAvgBytesPerSec", ctypes.c_uint),
+            ("nBlockAlign", ctypes.c_ushort),
+            ("wBitsPerSample", ctypes.c_ushort),
+            ("cbSize", ctypes.c_ushort),
+        ]
+
+    class _WAVEHDR(ctypes.Structure):
+        _fields_ = [
+            ("lpData", ctypes.c_void_p),
+            ("dwBufferLength", ctypes.c_uint),
+            ("dwBytesRecorded", ctypes.c_uint),
+            ("dwUser", ctypes.c_void_p),
+            ("dwFlags", ctypes.c_uint),
+            ("dwLoops", ctypes.c_uint),
+            ("lpNext", ctypes.c_void_p),
+            ("reserved", ctypes.c_void_p),
+        ]
+
+    fmt = _WAVEFORMATEX(WAVE_FORMAT_PCM, 1, 16000, 32000, 2, 16, 0)
+    hwi = ctypes.c_void_p()
+    if winmm.waveInOpen(ctypes.byref(hwi), WAVE_MAPPER, ctypes.byref(fmt), 0, 0, 0) != 0:
+        return b""
+
+    chunk_bytes = 3200  # 100ms at 16kHz int16 mono
+    num_bufs = 4
+    raw_bufs = [ctypes.create_string_buffer(chunk_bytes) for _ in range(num_bufs)]
+    hdrs = [_WAVEHDR() for _ in range(num_bufs)]
+    for i in range(num_bufs):
+        hdrs[i].lpData = ctypes.addressof(raw_bufs[i])
+        hdrs[i].dwBufferLength = chunk_bytes
+        winmm.waveInPrepareHeader(hwi, ctypes.byref(hdrs[i]), ctypes.sizeof(_WAVEHDR))
+        winmm.waveInAddBuffer(hwi, ctypes.byref(hdrs[i]), ctypes.sizeof(_WAVEHDR))
+
+    pcm_chunks: list[bytes] = []
+    started = time.monotonic()
+    heard_speech = False
+    last_voice_ts = started
+    noise_floor = 260.0
+
+    try:
+        winmm.waveInStart(hwi)
+        while True:
+            if stop_event is not None and stop_event.is_set():
+                break
+            now = time.monotonic()
+            if (now - started) >= max_seconds:
+                break
+            progressed = False
+            for i in range(num_bufs):
+                if hdrs[i].dwFlags & WHDR_DONE:
+                    n = hdrs[i].dwBytesRecorded
+                    if n >= 2:
+                        chunk = ctypes.string_at(hdrs[i].lpData, n)
+                        pcm_chunks.append(chunk)
+                        samples = struct.unpack(f"<{n // 2}h", chunk)
+                        rms = math.sqrt(sum(s * s for s in samples) / max(1, len(samples)))
+                        if not heard_speech and (now - started) < 0.35:
+                            noise_floor = max(180.0, min(900.0, noise_floor * 0.7 + rms * 0.3))
+                        thresh = max(320.0, noise_floor * 2.15)
+                        if rms >= thresh:
+                            heard_speech = True
+                            last_voice_ts = now
+                    hdrs[i].dwBytesRecorded = 0
+                    hdrs[i].dwFlags &= ~WHDR_DONE
+                    winmm.waveInAddBuffer(hwi, ctypes.byref(hdrs[i]), ctypes.sizeof(_WAVEHDR))
+                    progressed = True
+            now = time.monotonic()
+            if heard_speech and (now - last_voice_ts) >= silence_seconds:
+                break
+            if not heard_speech and (now - started) >= initial_wait:
+                break
+            if not progressed:
+                time.sleep(0.02)
+    finally:
+        try:
+            winmm.waveInStop(hwi)
+            winmm.waveInReset(hwi)
+            for i in range(num_bufs):
+                winmm.waveInUnprepareHeader(hwi, ctypes.byref(hdrs[i]), ctypes.sizeof(_WAVEHDR))
+            winmm.waveInClose(hwi)
+        except Exception:
+            pass
+
+    if not heard_speech or not pcm_chunks:
+        return b""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(b"".join(pcm_chunks))
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Instant Local Fast-Path Voice Command Parser (<50ms, Zero LLM Wait)
+# ---------------------------------------------------------------------------
+def parse_fast_command(text: str) -> dict[str, Any] | None:
+    """Parse common instant PC/Notch voice commands. Returns action dict or None to fall back to JARVIS AI."""
+    clean = re.sub(r"[.!?]+$", "", (text or "").strip())
+    low = clean.lower()
+    if not low:
+        return None
+
+    # Media controls
+    if re.search(r"\b(pause|stop)\s+(the\s+)?(music|song|track|spotify|playback|audio)\b|^pause$|^resume$|^play\s+(the\s+)?music$", low):
+        return {"action": "media", "media": "play_pause", "label": "Toggled playback"}
+    if re.search(r"\b(next|skip)\s+(the\s+)?(song|track)\b|^next$|^skip$", low):
+        return {"action": "media", "media": "next_track", "label": "Next track"}
+    if re.search(r"\b(previous|prev|last)\s+(the\s+)?(song|track)\b|^previous$", low):
+        return {"action": "media", "media": "prev_track", "label": "Previous track"}
+
+    # Timer controls
+    if re.search(r"\b(stop|cancel|clear|reset)\s+(the\s+)?timer\b", low):
+        return {"action": "timer_stop", "label": "Timer cancelled"}
+    if re.search(r"\btimer\b", low):
+        total = 0
+        for num_s, unit in re.findall(r"(\d+)\s*(hours?|hrs?|minutes?|mins?|seconds?|secs?)\b", low):
+            n = int(num_s)
+            if unit.startswith("h"):
+                total += n * 3600
+            elif unit.startswith("m"):
+                total += n * 60
+            else:
+                total += n
+        if total > 0:
+            lbl = "Focus Timer" if "focus" in low else "Voice Timer"
+            disp = f"{total // 60}m" if total >= 60 else f"{total}s"
+            return {"action": "timer_start", "seconds": total, "label": f"Timer set ({disp})", "timer_label": lbl}
+
+    # Quick Task add
+    m_task = re.match(r"^(?:add\s+(?:a\s+)?task(?:\s+to)?|remind\s+me\s+to)\s+(.+)$", clean, re.IGNORECASE)
+    if m_task:
+        title = m_task.group(1).strip()[:120]
+        if title:
+            return {"action": "task_add", "title": title, "label": f"Added: {title[:32]}"}
+
+    # Volume controls
+    if re.search(r"\b(mute|unmute)\s*(the\s+)?(volume|audio|sound|pc)?$", low):
+        return {"action": "volume_mute", "label": "Toggled mute"}
+    m_vol = re.search(r"\b(?:set\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*%?", low)
+    if m_vol:
+        pct = max(0, min(100, int(m_vol.group(1))))
+        return {"action": "volume_set", "val": pct / 100.0, "label": f"Volume {pct}%"}
+    if re.search(r"\b(volume\s+up|turn\s+(?:the\s+)?volume\s+up|louder)\b", low):
+        return {"action": "volume_delta", "delta": 0.12, "label": "Volume up"}
+    if re.search(r"\b(volume\s+down|turn\s+(?:the\s+)?volume\s+down|quieter)\b", low):
+        return {"action": "volume_delta", "delta": -0.12, "label": "Volume down"}
+
+    # Lock PC
+    if re.search(r"\block\s+(?:my\s+)?(?:pc|computer|screen)\b", low):
+        return {"action": "pc_lock", "label": "Locking PC"}
+
+    # Notch navigation
+    if re.search(r"\bopen\s+(?:the\s+)?(?:dashboard|notch)\b", low):
+        return {"action": "nav", "page": "dashboard", "label": "Opened Dashboard"}
+    if re.search(r"\bopen\s+(?:the\s+)?(?:lyrics|karaoke)\b", low):
+        return {"action": "nav", "page": "lyrics", "label": "Opened Lyrics"}
+    if re.search(r"\bopen\s+(?:the\s+)?chat\b", low):
+        return {"action": "nav", "page": "chat", "label": "Opened Chat"}
+    if re.search(r"\b(?:close|hide)\s+(?:the\s+)?notch\b", low):
+        return {"action": "nav", "page": "idle", "label": "Closed Notch"}
+
+    return None

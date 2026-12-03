@@ -133,8 +133,9 @@
   let activeToolTab = 0;
   let activeHubTab = 0;
   let activeVoiceTab = 0;
-  let voiceosSettings = { polish_style: "light", duck_audio: true, screen_ctx: "auto", speak_reply: true };
+  let voiceosSettings = { polish_style: "light", duck_audio: true, screen_ctx: "auto", speak_reply: true, wake_word: true };
   let preDictVol = null;
+  let wakeDucked = false;
   let lastVosHistSig = "";
   let smartStackIdx = Math.max(0, Math.min(3, Number(localStorage.getItem("jarvis_ss_idx") || 0)));
   let lastSsWheel = 0;
@@ -148,6 +149,7 @@
   let be = null;
   let lastCoverSeq = 0;
   let lastToastSeq = 0;
+  let lastUiCmdSeq = 0;
   let lastVol = -1, lastMuted = null;
   let callStartTs = 0;
 
@@ -867,8 +869,13 @@
         if (dDot) dDot.className = `dict-dot ${ph === "listening" && md === "rewrite" ? "rewrite" : ph}`;
         if (dTxt) dTxt.textContent = pv;
         if (dTag) {
-          dTag.textContent = ph === "done" ? "Pasted" : (ph === "polishing" ? "AI Polish" : (md === "rewrite" ? "Rewrite" : "VoiceOS"));
-          dTag.className = `dict-tag ${ph === "done" ? "done" : (ph === "polishing" ? "polishing" : (md === "rewrite" ? "rewrite" : ""))}`;
+          if (md === "command") {
+            dTag.textContent = ph === "done" ? "Done" : (ph === "polishing" ? "Running" : "Hey JARVIS");
+            dTag.className = `dict-tag ${ph === "done" ? "done" : (ph === "polishing" ? "polishing" : "")}`;
+          } else {
+            dTag.textContent = ph === "done" ? "Pasted" : (ph === "polishing" ? "AI Polish" : (md === "rewrite" ? "Rewrite" : "VoiceOS"));
+            dTag.className = `dict-tag ${ph === "done" ? "done" : (ph === "polishing" ? "polishing" : (md === "rewrite" ? "rewrite" : ""))}`;
+          }
         }
       } else if (nowMs < hudUntil) {
         desired = "idle_hud";
@@ -918,6 +925,38 @@
   function applyBackendState() {
     if (!be) return;
     if (be.dictate && !be.dictate.active && !dictLocalActive) dictLocalPhase = "idle";
+
+    // Auto-duck audio during hands-free "Hey JARVIS" command capture
+    const wakeListening = Boolean(
+      be.dictate && be.dictate.active && be.dictate.mode === "command" && be.dictate.phase === "listening"
+    );
+    if (wakeListening && !wakeDucked) {
+      wakeDucked = true;
+      duckAudioForDictation();
+    } else if (!wakeListening && wakeDucked) {
+      wakeDucked = false;
+      restoreAudioAfterDictation();
+    }
+
+    // Dispatch instant UI/hardware commands from hands-free voice fast-path
+    if (be.ui_cmd_seq && be.ui_cmd_seq !== lastUiCmdSeq) {
+      lastUiCmdSeq = be.ui_cmd_seq;
+      const c = be.ui_cmd || {};
+      if (c.cmd === "media" && c.action) {
+        ipc({ cmd: "media", action: c.action });
+      } else if (c.cmd === "toggle_mute") {
+        ipc({ cmd: "toggle_mute" });
+      } else if (c.cmd === "set_volume" && typeof c.val === "number") {
+        ipc({ cmd: "set_volume", val: Math.max(0, Math.min(1, c.val)) });
+      } else if (c.cmd === "volume_delta" && typeof c.delta === "number") {
+        ipc({ cmd: "set_volume", val: Math.max(0, Math.min(1, hw.vol + c.delta)) });
+      } else if (c.cmd === "play_wav" && c.name) {
+        ipc({ cmd: "play_wav", name: c.name });
+      } else if (c.cmd === "nav" && c.page) {
+        setState(c.page, 360);
+      }
+    }
+
     const m = be.media || {};
     const clk = be.clock || {};
     const priv = be.privacy || {};
@@ -1134,6 +1173,12 @@
         scBtn.textContent = sc === "on" ? "Screen: Always" : (sc === "off" ? "Screen: Off" : "Screen: Auto");
         scBtn.classList.toggle("active", sc !== "off");
       }
+      const wakeBtn = document.getElementById("vos-wake-btn");
+      if (wakeBtn) {
+        const on = voiceosSettings.wake_word !== false;
+        wakeBtn.textContent = on ? "Hey JARVIS: On" : "Hey JARVIS: Off";
+        wakeBtn.classList.toggle("active", on);
+      }
       const ttsBtn = document.getElementById("vos-tts-btn");
       if (ttsBtn) {
         const on = voiceosSettings.speak_reply !== false;
@@ -1145,9 +1190,10 @@
       const isRec = Boolean(dictLocalActive || (be.dictate && be.dictate.phase === "listening"));
       if (dictFab) dictFab.classList.toggle("recording", isRec);
       if (dictTitle) {
+        const dm = be.dictate && be.dictate.mode;
         dictTitle.textContent = isRec
-          ? ((be.dictate && be.dictate.mode === "rewrite") ? "Listening — speak rewrite instruction..." : "Listening — speak to dictate...")
-          : "Hold Right Alt anywhere to dictate";
+          ? (dm === "command" ? "Listening — speak your command..." : (dm === "rewrite" ? "Listening — speak rewrite instruction..." : "Listening — speak to dictate..."))
+          : 'Say "Hey JARVIS" or hold Right Alt';
       }
       renderVoiceOSHistory(be.voiceos.history || []);
     }
@@ -2001,6 +2047,13 @@
       const next = order[(order.indexOf(cur) + 1) % order.length];
       apiPost("/voiceos-settings", { screen_ctx: next }).then(pollBackend);
     };
+    const wakeBtnEl = document.getElementById("vos-wake-btn");
+    if (wakeBtnEl) {
+      wakeBtnEl.onclick = () => {
+        const next = voiceosSettings.wake_word === false;
+        apiPost("/voiceos-settings", { wake_word: next }).then(pollBackend);
+      };
+    }
     document.getElementById("vos-tts-btn").onclick = () => {
       const next = voiceosSettings.speak_reply === false;
       apiPost("/voiceos-settings", { speak_reply: next }).then(pollBackend);

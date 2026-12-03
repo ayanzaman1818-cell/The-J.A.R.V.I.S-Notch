@@ -139,17 +139,22 @@ class _RustNotchRuntime:
         self._voice_last_text = ""
         self._voice_rec = NativeMicRecorder("jarvis_orb")
 
-        # Native VoiceOS Global Dictation & In-Place Rewrite State
-        from services.voiceos import load_voiceos_state
+        # Native VoiceOS Global Dictation, In-Place Rewrite & Hands-Free "Hey JARVIS" Wake Word
+        from services.voiceos import WakeWordListener, load_voiceos_state
 
         self._dictate_recording = False
         self._dictate_phase = "idle"  # idle | listening | polishing | done | error
-        self._dictate_mode = "dictate"  # dictate | rewrite
+        self._dictate_mode = "dictate"  # dictate | rewrite | command
         self._dictate_preview = ""
         self._dictate_done_until = 0.0
         self._dictate_selected = ""
         self._dictate_rec = NativeMicRecorder("jarvis_dictate")
         self._voiceos_cache: dict[str, Any] = load_voiceos_state()
+        self._wake_busy = False
+        self._wake_cancel = threading.Event()
+        self._wake_listener = WakeWordListener(self._on_wake_word)
+        self._ui_cmd: dict[str, Any] = {}
+        self._ui_cmd_seq = 0
 
     # ------------------------------------------------------------------
     # Model Switcher
@@ -1116,6 +1121,8 @@ class _RustNotchRuntime:
             "toast_body": self._toast_body,
             "toast_source": self._toast_source,
             "toast_seq": self._toast_seq,
+            "ui_cmd": self._ui_cmd,
+            "ui_cmd_seq": self._ui_cmd_seq,
         }
 
     # ------------------------------------------------------------------
@@ -1178,11 +1185,13 @@ class _RustNotchRuntime:
         """Toggle microphone capture for Voice Cloud Orb; transcribes & asks JARVIS on stop."""
         if not self._voice_recording:
             try:
+                self._wake_listener.set_paused(True)
                 self._voice_rec.start()
                 self._voice_recording = True
                 self._voice_status = "Listening..."
                 return {"recording": True, "status": "Listening..."}
             except Exception as exc:
+                self._wake_listener.set_paused(False)
                 self._voice_recording = False
                 self._voice_status = f"Mic error: {exc}"
                 return {"recording": False, "status": self._voice_status}
@@ -1192,6 +1201,7 @@ class _RustNotchRuntime:
             try:
                 wav_bytes, _dur = self._voice_rec.stop()
             except Exception as exc:
+                self._wake_listener.set_paused(False)
                 self._voice_status = f"Mic error: {exc}"
                 return {"recording": False, "status": self._voice_status}
 
@@ -1229,6 +1239,8 @@ class _RustNotchRuntime:
                     self._voiceos_cache = voiceos_svc.load_voiceos_state()
                 except Exception as exc:
                     self._voice_status = f"Voice error: {exc}"
+                finally:
+                    self._wake_listener.set_paused(False)
 
             threading.Thread(target=_process, name="jarvis-voice-orb", daemon=True).start()
             return {"recording": False, "status": "Thinking..."}
@@ -1247,25 +1259,159 @@ class _RustNotchRuntime:
             selected = voiceos_svc.capture_selected_text()
             self._dictate_selected = selected
             self._dictate_mode = "rewrite" if selected else "dictate"
+            self._wake_listener.set_paused(True)
             self._dictate_rec.start()
             self._dictate_recording = True
             self._dictate_phase = "listening"
             self._dictate_preview = "Rewrite selection..." if selected else "Listening..."
             return {"active": True, "phase": "listening", "mode": self._dictate_mode}
         except Exception as exc:
+            self._wake_listener.set_paused(False)
             self._dictate_recording = False
             self._dictate_phase = "error"
             self._dictate_preview = f"Mic error: {exc}"[:42]
             self._dictate_done_until = time.time() + 2.0
             return {"active": False, "phase": "error", "error": str(exc)}
 
+    def _push_ui_cmd(self, payload: dict[str, Any]) -> None:
+        self._ui_cmd = dict(payload)
+        self._ui_cmd_seq += 1
+
+    def _execute_voice_command(self, cmd_text: str) -> None:
+        """Execute a hands-free voice command via instant local fast-path (<50ms) or full JARVIS AI Agent."""
+        from services import voiceos as voiceos_svc
+
+        clean = (cmd_text or "").strip()
+        if not clean:
+            self._dictate_phase = "idle"
+            self._dictate_preview = ""
+            return
+
+        fast = voiceos_svc.parse_fast_command(clean)
+        if fast is not None:
+            act = fast.get("action")
+            label = str(fast.get("label") or "Done")
+            if act == "media":
+                self._push_ui_cmd({"cmd": "media", "action": fast["media"]})
+            elif act == "volume_mute":
+                self._push_ui_cmd({"cmd": "toggle_mute"})
+            elif act == "volume_set":
+                self._push_ui_cmd({"cmd": "set_volume", "val": float(fast["val"])})
+            elif act == "volume_delta":
+                self._push_ui_cmd({"cmd": "volume_delta", "delta": float(fast["delta"])})
+            elif act == "timer_start":
+                self._clock.start_quick_timer(int(fast["seconds"]), label=str(fast.get("timer_label") or "Voice Timer"))
+            elif act == "timer_stop":
+                self._clock.stop_active_timer()
+            elif act == "task_add":
+                try:
+                    db.add_task(title=str(fast["title"]), user_id=self.owner_id)
+                    self._event_ts = 0.0
+                except Exception:
+                    pass
+            elif act == "pc_lock":
+                try:
+                    import ctypes
+
+                    ctypes.windll.user32.LockWorkStation()
+                except Exception:
+                    pass
+            elif act == "nav":
+                self._push_ui_cmd({"cmd": "nav", "page": str(fast["page"])})
+
+            voiceos_svc.append_voiceos_history(clean, mode="command", style="instant")
+            self._voiceos_cache = voiceos_svc.load_voiceos_state()
+            self._dictate_mode = "command"
+            self._dictate_phase = "done"
+            self._dictate_preview = label[:44]
+            self._dictate_done_until = time.time() + 1.8
+            return
+
+        # Full J.A.R.V.I.S AI Agent (auto screen-context + spoken reply + Notch toast)
+        self._dictate_mode = "command"
+        self._dictate_phase = "polishing"
+        self._dictate_preview = f"Ask: {clean[:34]}"
+        st = (self._voiceos_cache or {}).get("settings") or {}
+        sc_mode = str(st.get("screen_ctx") or "auto")
+        use_screen = (
+            True
+            if sc_mode == "on"
+            else (False if sc_mode == "off" else voiceos_svc.needs_screen_context(clean))
+        )
+        speak_out = bool(st.get("speak_reply", True))
+        reply = self.run_chat_sync(clean, with_screen=use_screen, speak_reply=speak_out)
+        self._voice_last_text = reply
+        self._voice_status = "Ready"
+        voiceos_svc.append_voiceos_history(clean, mode="command", style="agent")
+        self._voiceos_cache = voiceos_svc.load_voiceos_state()
+        self._dictate_phase = "idle"
+        self._dictate_preview = ""
+        if reply:
+            self.notify("J.A.R.V.I.S", reply.replace("\n", " ")[:180], source="Voice")
+
+    def _on_wake_word(self, _phrase: str) -> None:
+        """Triggered offline when Windows SAPI hears 'Hey JARVIS' / 'OK JARVIS'."""
+        if self._wake_busy or self._dictate_recording or self._voice_recording:
+            return
+        st = (self._voiceos_cache or {}).get("settings") or {}
+        if not st.get("wake_word", True):
+            return
+        self._wake_busy = True
+        self._wake_cancel.clear()
+        self._wake_listener.set_paused(True)
+
+        def _worker() -> None:
+            try:
+                from services import voiceos as voiceos_svc
+
+                self._dictate_mode = "command"
+                self._dictate_phase = "listening"
+                self._dictate_preview = "Hey JARVIS — Listening..."
+                self._push_ui_cmd({"cmd": "play_wav", "name": "ios_wheel_tick_v2.wav"})
+
+                wav_bytes = voiceos_svc.record_command_with_vad(
+                    max_seconds=9.0,
+                    silence_seconds=1.15,
+                    initial_wait=4.2,
+                    stop_event=self._wake_cancel,
+                )
+                if self._wake_cancel.is_set() or len(wav_bytes) < 3600:
+                    self._dictate_phase = "idle"
+                    self._dictate_preview = ""
+                    return
+
+                self._dictate_phase = "polishing"
+                self._dictate_preview = "Understanding..."
+                coro = voiceos_svc.transcribe_fast(wav_bytes)
+                if self._loop and self._loop.is_running():
+                    raw_text = str(asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout=20.0) or "").strip()
+                else:
+                    raw_text = str(asyncio.run(coro) or "").strip()
+                _had, cmd = voiceos_svc.strip_wake_prefix(raw_text)
+                if not cmd:
+                    self._dictate_phase = "idle"
+                    self._dictate_preview = ""
+                    return
+                self._execute_voice_command(cmd)
+            except Exception as exc:
+                self._dictate_phase = "error"
+                self._dictate_preview = f"Voice error: {type(exc).__name__}"
+                self._dictate_done_until = time.time() + 1.8
+            finally:
+                self._wake_busy = False
+                self._wake_listener.set_paused(False)
+
+        threading.Thread(target=_worker, name="jarvis-handsfree-cmd", daemon=True).start()
+
     def cancel_dictation(self) -> dict[str, Any]:
-        """Abort active dictation cleanly without pasting."""
+        """Abort active dictation or hands-free wake command cleanly without pasting."""
         self._dictate_recording = False
+        self._wake_cancel.set()
         self._dictate_phase = "idle"
         self._dictate_preview = ""
         self._dictate_selected = ""
         self._dictate_rec.cancel()
+        self._wake_listener.set_paused(False)
         return {"active": False, "phase": "idle"}
 
     def stop_dictation(self) -> dict[str, Any]:
@@ -1279,6 +1425,7 @@ class _RustNotchRuntime:
         try:
             wav_bytes, dur = self._dictate_rec.stop()
         except Exception as exc:
+            self._wake_listener.set_paused(False)
             self._dictate_phase = "error"
             self._dictate_preview = f"Mic error: {type(exc).__name__}"
             self._dictate_done_until = time.time() + 1.8
@@ -1286,6 +1433,7 @@ class _RustNotchRuntime:
 
         # Ignore ultra-short accidental key taps (< 0.2s)
         if dur < 0.20 or len(wav_bytes) < 4000:
+            self._wake_listener.set_paused(False)
             self._dictate_phase = "idle"
             self._dictate_preview = ""
             return {"active": False, "phase": "idle"}
@@ -1307,6 +1455,13 @@ class _RustNotchRuntime:
                     self._dictate_phase = "idle"
                     self._dictate_preview = ""
                     return
+
+                # Smart Command Routing: if dictation starts with "Hey JARVIS, ..." execute as a command!
+                if mode == "dictate":
+                    had_wake, wake_cmd = voiceos_svc.strip_wake_prefix(raw_text)
+                    if had_wake and wake_cmd:
+                        self._execute_voice_command(wake_cmd)
+                        return
 
                 style = str(((self._voiceos_cache or {}).get("settings") or {}).get("polish_style") or "light")
                 if mode == "rewrite" and selected:
@@ -1332,6 +1487,8 @@ class _RustNotchRuntime:
                 self._dictate_phase = "error"
                 self._dictate_preview = f"Error: {type(exc).__name__}"
                 self._dictate_done_until = time.time() + 1.8
+            finally:
+                self._wake_listener.set_paused(False)
 
         threading.Thread(target=_process, name="jarvis-voiceos-dictate", daemon=True).start()
         return {"active": True, "phase": "polishing", "mode": mode}
@@ -1517,6 +1674,11 @@ class _RustNotchRuntime:
 
                     updated = voiceos_svc.update_voiceos_settings(**data)
                     runtime._voiceos_cache = voiceos_svc.load_voiceos_state()
+                    if "wake_word" in data:
+                        if updated.get("wake_word", True):
+                            runtime._wake_listener.start()
+                        else:
+                            runtime._wake_listener.stop()
                     self._send_json(200, {"settings": updated})
                 elif self.path == "/voiceos-paste-last":
                     from services import voiceos as voiceos_svc
@@ -1596,6 +1758,8 @@ class _RustNotchRuntime:
                 name="jarvis-rust-notch-watchdog",
                 daemon=True,
             ).start()
+            if (self._voiceos_cache.get("settings") or {}).get("wake_word", True):
+                self._wake_listener.start()
         return True
 
     def _rust_exe_path(self) -> Path:
@@ -1663,6 +1827,7 @@ class _RustNotchRuntime:
     def stop(self) -> None:
         self._stop_event.set()
         self.cancel_dictation()
+        self._wake_listener.stop()
         if self._gsmtc_proc is not None:
             try:
                 self._gsmtc_proc.terminate()
