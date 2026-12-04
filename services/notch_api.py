@@ -158,6 +158,14 @@ class _RustNotchRuntime:
         self._ui_cmd: dict[str, Any] = {}
         self._ui_cmd_seq = 0
 
+        # Live Windows Notification Listener (Discord, WhatsApp, Slack, Mail...)
+        from services.notch_pro import WindowsNotificationWatcher
+
+        self._notif_watcher = WindowsNotificationWatcher(
+            lambda title, body, src: self.notify(title, body, source=src),
+            is_enabled=lambda: bool(((self._voiceos_cache or {}).get("settings") or {}).get("live_notifs", True)),
+        )
+
     # ------------------------------------------------------------------
     # Model Switcher
     # ------------------------------------------------------------------
@@ -1633,6 +1641,11 @@ class _RustNotchRuntime:
                     self._send_json(200, runtime.build_state_payload())
                 elif self.path == "/notes":
                     self._send_json(200, {"text": runtime.read_notes()})
+                elif self.path == "/settings":
+                    from services.notch_pro import get_notch_settings
+
+                    vs = (runtime._voiceos_cache or {}).get("settings") or {}
+                    self._send_json(200, get_notch_settings(vs))
                 elif self.path.startswith("/cover.png"):
                     png_b = runtime._cover_png
                     if png_b:
@@ -1821,6 +1834,77 @@ class _RustNotchRuntime:
                         except Exception:
                             pass
                     self._send_json(200, {"ok": True})
+                elif self.path == "/settings":
+                    from services import voiceos as voiceos_svc
+                    from services.notch_pro import save_notch_settings
+
+                    saved = save_notch_settings(data)
+                    runtime._voiceos_cache = voiceos_svc.load_voiceos_state()
+                    if "wake_word" in data:
+                        if saved.get("wake_word"):
+                            runtime._wake_listener.start()
+                        else:
+                            runtime._wake_listener.stop()
+                    self._send_json(200, {"ok": True, "settings": saved})
+                elif self.path == "/check-updates":
+                    from services.notch_pro import _installed_release_tag
+                    from services.updater import check_and_apply_updates_once
+
+                    res = check_and_apply_updates_once()
+                    self._send_json(200, {"ok": True, **res, "version": _installed_release_tag()})
+                elif self.path == "/file-qr":
+                    from services.notch_pro import create_qr_drop
+
+                    fp = str(data.get("path") or "").strip()
+                    self._send_json(200, create_qr_drop(fp))
+                elif self.path == "/file-action":
+                    from services.notch_pro import run_file_action
+
+                    fp = str(data.get("path") or "").strip()
+                    act = str(data.get("action") or "").strip()
+                    self._send_json(200, run_file_action(fp, act))
+                elif self.path == "/spotlight":
+                    from services.notch_pro import spotlight_query
+
+                    q = str(data.get("query") or "")
+                    self._send_json(200, {"items": spotlight_query(q)})
+                elif self.path == "/spotlight-run":
+                    from services import voiceos as voiceos_svc
+
+                    kind = str(data.get("id") or "")
+                    payload = str(data.get("payload") or "")
+                    ok = True
+                    msg = ""
+                    if kind == "app":
+                        ok, msg = voiceos_svc.launch_app_fast(payload)
+                    elif kind == "google":
+                        ok, msg = voiceos_svc.open_web_search_fast(payload, engine="google")
+                    elif kind == "copy":
+                        runtime.copy_clipboard(payload)
+                        msg = f"Copied {payload}"
+                    elif payload == "act:timer5":
+                        runtime._clock.start_quick_timer(300, label="Quick Timer")
+                        msg = "5m Timer Started"
+                    elif payload == "act:timer25":
+                        runtime._clock.start_quick_timer(1500, label="Focus Timer")
+                        msg = "25m Focus Started"
+                    elif payload == "act:snip":
+                        ok, msg = voiceos_svc.take_screenshot_fast()
+                    elif payload == "act:lock":
+                        if os.name == "nt":
+                            try:
+                                import ctypes
+
+                                ctypes.WinDLL("user32", use_last_error=True).LockWorkStation()
+                            except Exception:
+                                pass
+                        msg = "Locking PC"
+                    elif payload == "act:update":
+                        from services.updater import check_and_apply_updates_once
+
+                        res = check_and_apply_updates_once()
+                        msg = "Updated!" if (res.get("binary") or res.get("source")) else "Up to date"
+                    self._send_json(200, {"ok": ok, "msg": msg})
                 else:
                     self._send_json(404, {"error": "not_found"})
 
@@ -1846,6 +1930,7 @@ class _RustNotchRuntime:
             ).start()
             if (self._voiceos_cache.get("settings") or {}).get("wake_word", True):
                 self._wake_listener.start()
+            self._notif_watcher.start()
         return True
 
     def _rust_exe_path(self) -> Path:
@@ -1914,6 +1999,7 @@ class _RustNotchRuntime:
         self._stop_event.set()
         self.cancel_dictation()
         self._wake_listener.stop()
+        self._notif_watcher.stop()
         if self._gsmtc_proc is not None:
             try:
                 self._gsmtc_proc.terminate()

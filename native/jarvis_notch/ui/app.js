@@ -45,10 +45,12 @@
     chat: [584, 360],
     chat_active: [584, 484],
     voice: [544, 308],
+    spotlight: [548, 316],
+    settings: [576, 362],
   };
 
   const EXPANDED = new Set([
-    "dashboard", "tools", "lyrics", "chat", "voice", "suggestions", "toast", "timer_done",
+    "dashboard", "tools", "lyrics", "chat", "voice", "suggestions", "toast", "timer_done", "spotlight", "settings",
   ]);
 
   // Pure inline vector SVG icons — ZERO Windows emojis!
@@ -100,6 +102,8 @@
     bt: `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 5l7 6-3.5 3V2l3.5 3-7 6"/></svg>`,
     battery: `<svg width="15" height="11" viewBox="0 0 18 12" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1" y="1.5" width="13.5" height="9" rx="2"/><rect x="3" y="3.5" width="9.5" height="5" rx="1" fill="currentColor" stroke="none"/><path d="M16.2 4.5v3" stroke-linecap="round"/></svg>`,
     bell: `<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="#ff9f0a" stroke-width="1.8" stroke-linecap="round"><path d="M10 2.5a5 5 0 0 0-5 5v3.2L3.5 13v1h13v-1L15 10.7V7.5a5 5 0 0 0-5-5Z"/><path d="M8.2 16a2 2 0 0 0 3.6 0"/></svg>`,
+    search: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.8"/><path d="M10.8 10.8l3 3"/></svg>`,
+    gear: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>`,
     folder: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="1.7" stroke-linecap="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>`,
     spotify: `<svg width="14" height="14" viewBox="0 0 24 24" fill="#1ed760"><circle cx="12" cy="12" r="11"/><path d="M7 9.8c3.6-1 7.6-.8 10.5.7M7.7 13.1c2.9-.8 6.2-.6 8.6.6M8.3 16.2c2.3-.6 4.9-.5 6.8.5" fill="none" stroke="#07080b" stroke-width="2" stroke-linecap="round"/></svg>`,
     apple_music: `<svg width="14" height="14" viewBox="0 0 24 24" fill="#fc3c44"><rect width="24" height="24" rx="6"/><path d="M16 7v7.5a2 2 0 1 1-1.5-1.9V9.3l-5 1.1v5.6a2 2 0 1 1-1.5-1.9V8.5L16 7Z" fill="#fff"/></svg>`,
@@ -362,6 +366,8 @@
         suggestions: "page-suggestions",
         toast: "page-toast",
         timer_done: "page-timer-done",
+        spotlight: "page-spotlight",
+        settings: "page-settings",
       };
       const targetId = map[state];
       document.querySelectorAll(".page").forEach((el) => {
@@ -381,6 +387,15 @@
       if (state === "chat" && stateChanged) {
         ipc({ cmd: "focus_window" });
         setTimeout(() => document.getElementById("chat-input").focus(), 60);
+      }
+      if (state === "spotlight" && stateChanged) {
+        ipc({ cmd: "focus_window" });
+        const inp = document.getElementById("spot-input");
+        if (inp) { inp.value = ""; setTimeout(() => inp.focus(), 50); }
+        runSpotlightSearch("");
+      }
+      if (state === "settings" && stateChanged) {
+        loadSettingsPage();
       }
       if (state === "tools" && activeToolTab === 2) startMirrorCamera();
       if (state === "lyrics" && stateChanged) requestAnimationFrame(recenterLyricsReel);
@@ -772,6 +787,10 @@
         selectVoiceTab(1);
         setState("voice", 360);
       }
+    }
+    if (d.hkSpotlight) {
+      if (state === "spotlight") setState("idle", 300);
+      else setState("spotlight", 320);
     }
     if (d.hkEsc && EXPANDED.has(state) && state !== "timer_done") {
       setState("idle", 300);
@@ -1234,11 +1253,20 @@
       renderVoiceOSHistory(be.voiceos.history || []);
     }
 
-    // Live Notification Toast
+    // Live Notification Toast (with app color badge + contextual JARVIS reply!)
     if (be.toast_seq && be.toast_seq !== lastToastSeq) {
       lastToastSeq = be.toast_seq;
-      document.getElementById("toast-source").textContent = (be.toast_source || "J").slice(0, 1).toUpperCase();
-      document.getElementById("toast-title").textContent = be.toast_title || "JARVIS";
+      const srcName = String(be.toast_source || "JARVIS");
+      const srcLow = srcName.toLowerCase();
+      const badge = document.getElementById("toast-source");
+      badge.textContent = srcName.slice(0, 1).toUpperCase();
+      const cls = srcLow.includes("discord") ? "discord"
+        : (srcLow.includes("whatsapp") ? "whatsapp"
+        : (srcLow.includes("slack") ? "slack"
+        : (srcLow.includes("telegram") ? "telegram"
+        : ((srcLow.includes("mail") || srcLow.includes("outlook")) ? "mail" : ""))));
+      badge.className = `toast-badge${cls ? " " + cls : ""}`;
+      document.getElementById("toast-title").textContent = be.toast_title || srcName;
       document.getElementById("toast-text").textContent = be.toast_body || "";
       setState("toast", 340);
       toastTimer = setTimeout(() => { if (state === "toast") setState("idle", 360); }, 5500);
@@ -1482,6 +1510,17 @@
     }
   }
 
+  let lastQrUrl = "";
+  let shelfToastTimer = null;
+  function showShelfToast(msg) {
+    const el = document.getElementById("shelf-toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(shelfToastTimer);
+    shelfToastTimer = setTimeout(() => el.classList.add("hidden"), 3200);
+  }
+
   function renderShelf() {
     const empty = document.getElementById("shelf-empty");
     const chips = document.getElementById("shelf-chips");
@@ -1489,6 +1528,7 @@
     chips.innerHTML = "";
     parkedFiles.forEach((fp, idx) => {
       const name = fp.split(/[\\/]/).pop() || fp;
+      const isImg = /\.(png|jpe?g|webp|bmp|gif)$/i.test(name);
       const chip = document.createElement("div");
       chip.className = "file-chip";
       const sp = document.createElement("span");
@@ -1498,18 +1538,137 @@
       sp.onclick = () => apiPost("/open-file", { path: fp });
       const btns = document.createElement("div");
       btns.className = "file-chip-btns";
+
+      // 1-Click Local Wi-Fi QR Phone Drop
+      const bQr = document.createElement("button");
+      bQr.className = "pill-action sm";
+      bQr.textContent = "QR";
+      bQr.title = "Send to phone via local Wi-Fi QR code";
+      bQr.onclick = async () => {
+        const res = await apiPost("/file-qr", { path: fp });
+        if (res && res.ok) {
+          lastQrUrl = res.url || "";
+          document.getElementById("qr-svg-wrap").innerHTML = res.svg || "";
+          document.getElementById("qr-fname").textContent = `${res.filename} (${res.size_kb} KB)`;
+          document.getElementById("qr-sub").textContent = `Scan on phone · ${res.expires_min}m link`;
+          document.getElementById("ask-jarvis-card").classList.add("hidden");
+          document.getElementById("qr-drop-card").classList.remove("hidden");
+        } else {
+          showShelfToast(res.error || "QR failed");
+        }
+      };
+
+      // Smart Local File Action: Compress (images) or Zip (any file)
+      const bAct = document.createElement("button");
+      bAct.className = "pill-action sm";
+      bAct.textContent = isImg ? "Min" : "Zip";
+      bAct.title = isImg ? "Compress image locally" : "Compress into .zip archive";
+      bAct.onclick = async () => {
+        bAct.textContent = "...";
+        const res = await apiPost("/file-action", { path: fp, action: isImg ? "compress" : "zip" });
+        bAct.textContent = isImg ? "Min" : "Zip";
+        if (res && res.ok) {
+          showShelfToast(res.label || "Done!");
+          if (res.out_path && !parkedFiles.includes(res.out_path)) {
+            parkedFiles.unshift(res.out_path);
+            renderShelf();
+          }
+        } else {
+          showShelfToast(res.error || "Action failed");
+        }
+      };
+
       const bAi = document.createElement("button");
       bAi.className = "pill-action cyan sm";
-      bAi.textContent = "Ask AI";
+      bAi.textContent = "AI";
+      bAi.title = "Analyze or summarize with J.A.R.V.I.S";
       bAi.onclick = () => sendChatMessage(`Analyze this file (${name}) concisely, Sir.`, false, fp);
       const bDel = document.createElement("button");
       bDel.className = "mini-round-btn danger";
       bDel.innerHTML = ICONS.close;
       bDel.onclick = () => { parkedFiles.splice(idx, 1); renderShelf(); };
-      btns.append(bAi, bDel);
+      btns.append(bQr, bAct, bAi, bDel);
       chip.append(sp, btns);
       chips.appendChild(chip);
     });
+  }
+
+  // ================= SPOTLIGHT COMMAND BAR (Alt+Space) =================
+  let spotItems = [];
+  let spotSel = 0;
+  let spotDebounce = null;
+  async function runSpotlightSearch(q) {
+    const res = await apiPost("/spotlight", { query: q || "" });
+    spotItems = (res && res.items) || [];
+    spotSel = 0;
+    renderSpotlightList();
+  }
+  function renderSpotlightList() {
+    const box = document.getElementById("spot-list");
+    if (!box) return;
+    box.innerHTML = "";
+    spotItems.forEach((it, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `spot-row${idx === spotSel ? " active" : ""}${it.kind === "calc" ? " calc" : ""}`;
+      btn.innerHTML = `<div class="spot-row-l"><span class="spot-row-title ellipsis">${escapeHtml(it.title)}</span><span class="spot-row-sub ellipsis">${escapeHtml(it.sub || "")}</span></div><span class="spot-pill">${escapeHtml(it.kind || "go")}</span>`;
+      btn.onmouseenter = () => { spotSel = idx; highlightSpotlight(); };
+      btn.onclick = () => executeSpotlightItem(it);
+      box.appendChild(btn);
+    });
+  }
+  function highlightSpotlight() {
+    document.querySelectorAll("#spot-list .spot-row").forEach((el, i) => {
+      el.classList.toggle("active", i === spotSel);
+    });
+  }
+  async function executeSpotlightItem(it) {
+    if (!it) return;
+    if (it.id === "ask") {
+      sendChatMessage(it.payload || "");
+      return;
+    }
+    if (String(it.payload || "").startsWith("nav:")) {
+      const page = String(it.payload).slice(4);
+      setState(page, 360);
+      return;
+    }
+    setState("idle", 260);
+    await apiPost("/spotlight-run", { id: it.id, payload: it.payload });
+    pollBackend();
+  }
+
+  // ================= IN-NOTCH SETTINGS PAGE =================
+  let curNotchSettings = {};
+  async function loadSettingsPage() {
+    try {
+      const r = await fetch(`${API}/settings`);
+      if (!r.ok) return;
+      curNotchSettings = await r.json();
+      syncSettingsUI(curNotchSettings);
+    } catch (_) {}
+  }
+  function syncSettingsUI(s) {
+    const verEl = document.getElementById("set-ver-badge");
+    if (verEl && s.version) verEl.textContent = s.version;
+    const nameEl = document.getElementById("set-name");
+    const locEl = document.getElementById("set-loc");
+    if (nameEl) nameEl.value = s.user_name || "Sir";
+    if (locEl) locEl.value = s.location || "Dhaka";
+    const gSt = document.getElementById("set-gem-status");
+    if (gSt) {
+      gSt.textContent = s.has_gemini_key ? (s.gemini_masked || "Configured") : "Not set";
+      gSt.classList.toggle("ok", Boolean(s.has_gemini_key));
+    }
+    const qSt = document.getElementById("set-groq-status");
+    if (qSt) {
+      qSt.textContent = s.has_groq_key ? (s.groq_masked || "Configured") : "Not set";
+      qSt.classList.toggle("ok", Boolean(s.has_groq_key));
+    }
+    for (const k of ["wake_word", "live_notifs", "duck_audio", "speak_reply", "auto_update", "startup_boot"]) {
+      const sw = document.getElementById(`tog-${k}`);
+      if (sw) sw.classList.toggle("on", Boolean(s[k]));
+    }
   }
 
   // ================= WEBCAM MIRROR =================
@@ -1869,7 +2028,10 @@
       setState("voice", 440);
     };
     document.getElementById("btn-open-tools").onclick = () => setState("tools", 480);
+    document.getElementById("btn-open-tools").oncontextmenu = (e) => { e.preventDefault(); setState("spotlight", 320); };
     document.getElementById("btn-open-hub").onclick = () => setState("suggestions", 480);
+    document.getElementById("btn-open-hub").oncontextmenu = (e) => { e.preventDefault(); setState("settings", 360); };
+    document.getElementById("btn-pin").oncontextmenu = (e) => { e.preventDefault(); setState("settings", 360); };
     document.getElementById("btn-pin").onclick = () => {
       pinned = !pinned;
       document.getElementById("btn-pin").classList.toggle("pinned", pinned);
@@ -2130,8 +2292,116 @@
     });
 
     // Toast & Timer Done
-    document.getElementById("btn-toast-reply").onclick = () => setState("chat", 340);
+    document.getElementById("btn-toast-reply").onclick = () => {
+      const t = document.getElementById("toast-title").textContent || "";
+      const b = document.getElementById("toast-text").textContent || "";
+      setState("chat", 340);
+      const inp = document.getElementById("chat-input");
+      if (inp && (t || b)) {
+        inp.value = `Draft a quick reply to "${t}": ${b.slice(0, 120)}`;
+        document.getElementById("chat-send-btn").classList.add("ready");
+      }
+    };
     document.getElementById("btn-toast-dismiss").onclick = () => setState("idle", 300);
+
+    // QR Drop Card controls
+    const qrCopy = document.getElementById("btn-qr-copy");
+    if (qrCopy) {
+      qrCopy.onclick = async () => {
+        if (!lastQrUrl) return;
+        await apiPost("/clipboard-copy", { text: lastQrUrl });
+        qrCopy.textContent = "Copied!";
+        setTimeout(() => (qrCopy.textContent = "Copy URL"), 1100);
+      };
+    }
+    const qrClose = document.getElementById("btn-qr-close");
+    if (qrClose) {
+      qrClose.onclick = () => {
+        document.getElementById("qr-drop-card").classList.add("hidden");
+        document.getElementById("ask-jarvis-card").classList.remove("hidden");
+      };
+    }
+
+    // Spotlight Command Bar bindings (live search + Up/Down/Enter navigation)
+    const spotInp = document.getElementById("spot-input");
+    if (spotInp) {
+      spotInp.addEventListener("focus", () => ipc({ cmd: "focus_window" }));
+      spotInp.addEventListener("input", () => {
+        clearTimeout(spotDebounce);
+        spotDebounce = setTimeout(() => runSpotlightSearch(spotInp.value), 55);
+      });
+      spotInp.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (spotItems.length) { spotSel = (spotSel + 1) % spotItems.length; highlightSpotlight(); }
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          if (spotItems.length) { spotSel = (spotSel - 1 + spotItems.length) % spotItems.length; highlightSpotlight(); }
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          executeSpotlightItem(spotItems[spotSel] || spotItems[0]);
+        } else if (e.key === "Escape") {
+          setState("idle", 260);
+        }
+      });
+    }
+
+    // In-Notch Settings Page bindings
+    for (const id of ["set-name", "set-loc", "set-gemini", "set-groq"]) {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("focus", () => ipc({ cmd: "focus_window" }));
+    }
+    document.querySelectorAll(".set-tog-row").forEach((row) => {
+      row.onclick = async () => {
+        const key = row.dataset.skey;
+        const nextVal = !curNotchSettings[key];
+        curNotchSettings[key] = nextVal;
+        syncSettingsUI(curNotchSettings);
+        const res = await apiPost("/settings", { [key]: nextVal });
+        if (res && res.settings) {
+          curNotchSettings = res.settings;
+          syncSettingsUI(curNotchSettings);
+        }
+        pollBackend();
+      };
+    });
+    const setSaveBtn = document.getElementById("btn-set-save");
+    if (setSaveBtn) {
+      setSaveBtn.onclick = async () => {
+        const payload = {
+          user_name: document.getElementById("set-name").value.trim(),
+          location: document.getElementById("set-loc").value.trim(),
+        };
+        const gVal = document.getElementById("set-gemini").value.trim();
+        const qVal = document.getElementById("set-groq").value.trim();
+        if (gVal) payload.gemini_api_key = gVal;
+        if (qVal) payload.groq_api_key = qVal;
+        const res = await apiPost("/settings", payload);
+        if (res && res.settings) {
+          curNotchSettings = res.settings;
+          syncSettingsUI(curNotchSettings);
+          document.getElementById("set-gemini").value = "";
+          document.getElementById("set-groq").value = "";
+          const m = document.getElementById("set-save-msg");
+          if (m) { m.textContent = "Saved!"; setTimeout(() => (m.textContent = ""), 1800); }
+        }
+        pollBackend();
+      };
+    }
+    const setUpdBtn = document.getElementById("btn-set-upd");
+    if (setUpdBtn) {
+      setUpdBtn.onclick = async () => {
+        const m = document.getElementById("set-upd-msg");
+        if (m) m.textContent = "Checking...";
+        const res = await apiPost("/check-updates", {});
+        if (m) {
+          m.textContent = (res && (res.binary || res.source))
+            ? "Updated! Reloading..."
+            : (res && res.skipped ? "Dev mode (local)" : "Up to date");
+          setTimeout(() => (m.textContent = ""), 3000);
+        }
+      };
+    }
     document.getElementById("btn-td-more").onclick = () => {
       stopChimeLoop();
       apiPost("/timer-start", { seconds: 60, label: "Extra Minute" });

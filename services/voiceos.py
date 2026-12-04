@@ -556,6 +556,7 @@ _DEFAULT_SETTINGS: dict[str, Any] = {
     "screen_ctx": "auto",  # auto | on | off
     "speak_reply": True,
     "wake_word": True,  # Always-on offline "Hey JARVIS" hands-free commands
+    "live_notifs": True,  # Mirror Windows app notifications (Discord, WhatsApp, Mail...) into Notch
 }
 
 
@@ -598,7 +599,7 @@ def update_voiceos_settings(**kwargs: Any) -> dict[str, Any]:
                 st["settings"][k] = v
             elif k == "screen_ctx" and v in ("auto", "on", "off"):
                 st["settings"][k] = v
-            elif k in ("duck_audio", "speak_reply", "wake_word"):
+            elif k in ("duck_audio", "speak_reply", "wake_word", "live_notifs"):
                 st["settings"][k] = bool(v)
         _save_voiceos_state(st)
         return dict(st["settings"])

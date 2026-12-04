@@ -383,9 +383,9 @@
             <button class="rail-btn blue hidden" id="btn-dash-cal" title="Calendar & Weather"></button>
             <button class="rail-btn green hidden" id="btn-dash-tasks" title="Tasks & Smart Stack"><span id="btn-dash-tasks-ico"></span><span id="tasks-rail-dot" class="rail-dot hidden"></span></button>
             <button class="rail-btn cyan" id="btn-open-chat" title="Quick AI Chat · Right-click: VoiceOS Studio"></button>
-            <button class="rail-btn" id="btn-open-tools" title="Utility Hub (Files, Clipboard, Mirror, Timer)"></button>
-            <button class="rail-btn purple" id="btn-open-hub" title="Suggestions & Composio Connections"></button>
-            <button class="rail-btn" id="btn-pin" title="Pin Notch Open"></button>
+            <button class="rail-btn" id="btn-open-tools" title="Utility Hub · Right-click: Spotlight (Alt+Space)"></button>
+            <button class="rail-btn purple" id="btn-open-hub" title="Suggestions & Hub · Right-click: Settings"></button>
+            <button class="rail-btn" id="btn-pin" title="Pin Notch · Right-click: Settings"></button>
           </div>
         </section>
 
@@ -399,25 +399,39 @@
               <button class="seg-btn" data-tab="2">Mirror</button>
               <button class="seg-btn" data-tab="3">Timer & Tools</button>
             </div>
-            <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
+            <div class="hdr-right-grp">
+              <button class="nav-icon-btn" data-nav="spotlight" title="Spotlight Search (Alt+Space)"><span class="btn-ico" data-ico="search"></span></button>
+              <button class="nav-icon-btn" data-nav="settings" title="Notch Settings"><span class="btn-ico" data-ico="gear"></span></button>
+              <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
+            </div>
           </div>
 
-          <!-- Tab 0: File Shelf -->
+          <!-- Tab 0: File Shelf (with QR Drop & Smart File Actions) -->
           <div class="tool-panel" id="tool-tab-0">
             <div class="shelf-grid">
               <div class="shelf-drop" id="shelf-drop-area">
                 <div class="shelf-empty" id="shelf-empty">
                   <div class="shelf-icon" id="shelf-svg"></div>
                   <div class="shelf-title">Drop files or images here</div>
-                  <div class="shelf-sub">Park files temporarily or analyze them with JARVIS Vision</div>
+                  <div class="shelf-sub">QR phone drop, compress, convert, zip, or Ask JARVIS</div>
                 </div>
                 <div class="shelf-chips" id="shelf-chips"></div>
+                <div id="shelf-toast" class="shelf-toast hidden"></div>
               </div>
               <div class="ask-drop-card" id="ask-jarvis-card">
                 <div id="ask-spark-svg" class="ask-spark"></div>
-                <div class="ask-title">Ask JARVIS</div>
-                <div class="ask-sub">Click any parked file's AI button or drop screenshots for instant analysis</div>
+                <div class="ask-title">Smart Drop Zone</div>
+                <div class="ask-sub">Drop any file for 1-click QR phone share, compress, zip, or AI vision</div>
                 <button class="pill-action cyan" id="btn-shelf-snip">Inspect Screen Now</button>
+              </div>
+              <div class="qr-drop-card hidden" id="qr-drop-card">
+                <div id="qr-svg-wrap" class="qr-svg-wrap"></div>
+                <div id="qr-fname" class="qr-fname ellipsis">file.png</div>
+                <div id="qr-sub" class="qr-sub">Scan on phone (same Wi-Fi)</div>
+                <div class="qr-acts">
+                  <button class="pill-action cyan sm" id="btn-qr-copy">Copy URL</button>
+                  <button class="pill-action sm" id="btn-qr-close">Done</button>
+                </div>
               </div>
             </div>
           </div>
@@ -703,6 +717,72 @@
             <div class="td-actions">
               <button class="pill-action amber sm" id="btn-td-more">+1 min</button>
               <button class="mini-round-btn danger lg" id="btn-td-dismiss" title="Dismiss"></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PAGE 8: SPOTLIGHT COMMAND BAR (Alt+Space — Math, Currency, 165 Apps, Actions, AI) -->
+        <section id="page-spotlight" class="page hidden">
+          <div class="spot-bar">
+            <span class="btn-ico cyan" data-ico="search"></span>
+            <input id="spot-input" type="text" autocomplete="off" placeholder="Search apps, math (15% of 4800), $50 to BDT, or Ask JARVIS..." />
+            <span class="spot-kbd">Alt+Space</span>
+            <button class="nav-icon-btn" data-nav="settings" title="Settings"><span class="btn-ico" data-ico="gear"></span></button>
+          </div>
+          <div id="spot-list" class="spot-list"></div>
+        </section>
+
+        <!-- PAGE 9: NATIVE IN-NOTCH SETTINGS (Zero .env Editing!) -->
+        <section id="page-settings" class="page hidden">
+          <div class="page-hdr">
+            <button class="nav-pill icon-pill" data-nav="dashboard"><span class="btn-ico" data-ico="back"></span><span>Home</span></button>
+            <div class="set-hdr-mid">
+              <span class="set-title">Settings</span>
+              <span id="set-ver-badge" class="set-ver-badge">v2.2.0</span>
+            </div>
+            <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
+          </div>
+          <div class="set-grid">
+            <div class="set-card">
+              <div class="set-sec-title">Profile & AI Keys</div>
+              <div class="set-row-2">
+                <label class="set-field">
+                  <span>Your Name</span>
+                  <input id="set-name" type="text" placeholder="Sir" autocomplete="off" />
+                </label>
+                <label class="set-field">
+                  <span>City (Weather)</span>
+                  <input id="set-loc" type="text" placeholder="Dhaka" autocomplete="off" />
+                </label>
+              </div>
+              <label class="set-field">
+                <div class="set-field-hdr"><span>Google Gemini API Key</span><span id="set-gem-status" class="set-key-pill">Not set</span></div>
+                <input id="set-gemini" type="password" placeholder="Paste Gemini key (aistudio.google.com)" autocomplete="off" />
+              </label>
+              <label class="set-field">
+                <div class="set-field-hdr"><span>Groq API Key (Whisper Voice)</span><span id="set-groq-status" class="set-key-pill">Not set</span></div>
+                <input id="set-groq" type="password" placeholder="Paste Groq key (console.groq.com)" autocomplete="off" />
+              </label>
+              <div class="set-save-row">
+                <button id="btn-set-save" class="pill-action cyan sm">Save Profile & Keys</button>
+                <span id="set-save-msg" class="set-status-txt"></span>
+              </div>
+            </div>
+
+            <div class="set-card">
+              <div class="set-sec-title">Features & System</div>
+              <div class="set-toggles">
+                <button class="set-tog-row" data-skey="wake_word"><span>"JARVIS" Wake Word</span><span class="ios-switch" id="tog-wake_word"></span></button>
+                <button class="set-tog-row" data-skey="live_notifs"><span>Live App Notifications</span><span class="ios-switch" id="tog-live_notifs"></span></button>
+                <button class="set-tog-row" data-skey="duck_audio"><span>Auto-Duck Music</span><span class="ios-switch" id="tog-duck_audio"></span></button>
+                <button class="set-tog-row" data-skey="speak_reply"><span>Spoken AI Replies</span><span class="ios-switch" id="tog-speak_reply"></span></button>
+                <button class="set-tog-row" data-skey="auto_update"><span>Auto-Update (45s)</span><span class="ios-switch" id="tog-auto_update"></span></button>
+                <button class="set-tog-row" data-skey="startup_boot"><span>Start on Windows Boot</span><span class="ios-switch" id="tog-startup_boot"></span></button>
+              </div>
+              <div class="set-upd-row">
+                <button id="btn-set-upd" class="pill-action sm">Check for Updates</button>
+                <span id="set-upd-msg" class="set-status-txt"></span>
+              </div>
             </div>
           </div>
         </section>

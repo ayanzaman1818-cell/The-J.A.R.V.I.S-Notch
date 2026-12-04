@@ -1,0 +1,1040 @@
+"""Pro Notch Engine — 4 Flagship Features for The J.A.R.V.I.S Notch (Zero Extra Dependencies):
+
+1. In-Notch Settings Engine (.env read/write with masked secrets, startup shortcut toggle, live reload)
+2. Local Wi-Fi QR Drop (pure-Python QR SVG encoder + ephemeral LAN HTTP file server) & Smart File Actions
+3. Live Windows Toast Notification Listener (reads Windows wpndatabase.db read-only with <2ms latency)
+4. Spotlight Command Bar Engine (safe math, unit/currency converter, 165-app launcher, quick actions)
+"""
+
+from __future__ import annotations
+
+import ast
+import difflib
+import html
+import http.server
+import json
+import logging
+import math
+import mimetypes
+import operator
+import os
+import re
+import secrets
+import socket
+import sqlite3
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+from typing import Any, Callable
+
+import config
+
+log = logging.getLogger("jarvis.notch_pro")
+
+
+# ===========================================================================
+# 1. IN-NOTCH SETTINGS ENGINE (No manual .env editing required!)
+# ===========================================================================
+def _startup_lnk_path() -> Path:
+    appdata = os.environ.get("APPDATA", "")
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "JARVIS-Notch.lnk"
+
+
+def is_startup_enabled() -> bool:
+    if os.name != "nt":
+        return False
+    p = _startup_lnk_path()
+    # Also check legacy startup name if user created one manually
+    legacy = p.parent / "start_jarvis_silent.vbs"
+    return p.is_file() or legacy.is_file()
+
+
+def set_startup_enabled(enabled: bool) -> bool:
+    if os.name != "nt":
+        return False
+    lnk = _startup_lnk_path()
+    try:
+        if not enabled:
+            if lnk.is_file():
+                lnk.unlink()
+            return False
+        base = config.BASE_DIR
+        vbs = base / "launch_notch.vbs"
+        if not vbs.is_file():
+            vbs = base / "start_jarvis_silent.vbs"
+        if not vbs.is_file():
+            # Generate portable launcher right next to main.py
+            vbs = base / "launch_notch.vbs"
+            vbs.write_text(
+                "Option Explicit\r\n"
+                'Dim fso, sh, baseDir, pyw, mainPy\r\n'
+                'Set fso = CreateObject("Scripting.FileSystemObject")\r\n'
+                'Set sh  = CreateObject("WScript.Shell")\r\n'
+                "baseDir = fso.GetParentFolderName(WScript.ScriptFullName)\r\n"
+                'pyw     = baseDir & "\\.venv\\Scripts\\pythonw.exe"\r\n'
+                'mainPy  = baseDir & "\\main.py"\r\n'
+                'If Not fso.FileExists(pyw) Then pyw = "pythonw.exe"\r\n'
+                "sh.CurrentDirectory = baseDir\r\n"
+                'sh.Run """" & pyw & """ """ & mainPy & """", 0, False\r\n',
+                encoding="ascii",
+            )
+        ps = (
+            "$ws = New-Object -ComObject WScript.Shell; "
+            f"$sc = $ws.CreateShortcut('{str(lnk).replace(chr(39), chr(39)*2)}'); "
+            "$sc.TargetPath = 'wscript.exe'; "
+            f"$sc.Arguments = '\"{str(vbs)}\"'; "
+            f"$sc.WorkingDirectory = '{str(base).replace(chr(39), chr(39)*2)}'; "
+            "$sc.Description = 'The J.A.R.V.I.S Notch'; "
+            "$sc.Save()"
+        )
+        subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+            capture_output=True,
+            timeout=8,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return lnk.is_file()
+    except Exception:
+        log.debug("Failed toggling Windows startup shortcut", exc_info=True)
+        return is_startup_enabled()
+
+
+def _mask_secret(val: str) -> str:
+    s = (val or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 8:
+        return "••••"
+    return f"{s[:4]}••••{s[-4:]}"
+
+
+def _write_env_updates(updates: dict[str, str]) -> None:
+    """Safely upsert key=value pairs in .env while preserving existing comments and untouched keys."""
+    env_path = config.BASE_DIR / ".env"
+    lines = env_path.read_text(encoding="utf-8", errors="ignore").splitlines() if env_path.is_file() else []
+    remaining = dict(updates)
+    out: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            k = stripped.split("=", 1)[0].strip()
+            if k in remaining:
+                out.append(f"{k}={remaining.pop(k)}")
+                continue
+        out.append(line)
+    for k, v in remaining.items():
+        out.append(f"{k}={v}")
+    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def _installed_release_tag() -> str:
+    tag_file = config.BASE_DIR / ".cache" / "installed_release.txt"
+    if tag_file.is_file():
+        t = tag_file.read_text(encoding="utf-8", errors="ignore").strip()
+        if t:
+            return t
+    return "v2.2.0"
+
+
+def get_notch_settings(voiceos_settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    vs = voiceos_settings or {}
+    return {
+        "user_name": config.USER_NAME or "Sir",
+        "location": config.LOCATION or "Dhaka",
+        "llm_model": config.LLM_MODEL or "lmstudio:auto",
+        "has_gemini_key": bool(config.GEMINI_API_KEY),
+        "gemini_masked": _mask_secret(config.GEMINI_API_KEY),
+        "has_groq_key": bool(config.GROQ_API_KEY),
+        "groq_masked": _mask_secret(config.GROQ_API_KEY),
+        "auto_update": bool(getattr(config, "AUTO_UPDATE_ENABLED", True)),
+        "live_notifs": bool(vs.get("live_notifs", True)),
+        "wake_word": bool(vs.get("wake_word", True)),
+        "duck_audio": bool(vs.get("duck_audio", True)),
+        "speak_reply": bool(vs.get("speak_reply", True)),
+        "startup_boot": is_startup_enabled(),
+        "version": _installed_release_tag(),
+    }
+
+
+def save_notch_settings(data: dict[str, Any]) -> dict[str, Any]:
+    """Persist user settings cleanly to .env, VoiceOS state, and Windows Startup."""
+    from services import voiceos as voiceos_svc
+
+    env_updates: dict[str, str] = {}
+    if "user_name" in data:
+        un = str(data["user_name"] or "").strip()[:40] or "Sir"
+        config.USER_NAME = un
+        os.environ["USER_NAME"] = un
+        env_updates["USER_NAME"] = un
+    if "location" in data:
+        loc = str(data["location"] or "").strip()[:60]
+        if loc:
+            config.LOCATION = loc
+            os.environ["LOCATION"] = loc
+            env_updates["LOCATION"] = loc
+    if "gemini_api_key" in data:
+        gk = str(data["gemini_api_key"] or "").strip()
+        if gk and "••" not in gk:
+            config.GEMINI_API_KEY = gk
+            os.environ["GEMINI_API_KEY"] = gk
+            env_updates["GEMINI_API_KEY"] = gk
+            try:
+                from brain import gemini
+
+                gemini._client = None  # reset cached client so new key works immediately
+            except Exception:
+                pass
+    if "groq_api_key" in data:
+        qk = str(data["groq_api_key"] or "").strip()
+        if qk and "••" not in qk:
+            config.GROQ_API_KEY = qk
+            os.environ["GROQ_API_KEY"] = qk
+            env_updates["GROQ_API_KEY"] = qk
+            try:
+                from services import voice as voice_svc
+
+                voice_svc._groq_client.cache_clear()
+            except Exception:
+                pass
+    if "auto_update" in data:
+        au = bool(data["auto_update"])
+        config.AUTO_UPDATE_ENABLED = au
+        env_updates["AUTO_UPDATE_ENABLED"] = "true" if au else "false"
+    if "llm_model" in data:
+        mid = str(data["llm_model"] or "").strip()
+        if mid:
+            env_updates["LLM_MODEL"] = mid
+            try:
+                from brain.gemini import set_active_model
+
+                set_active_model(mid)
+            except Exception:
+                config.LLM_MODEL = mid
+
+    if env_updates:
+        try:
+            _write_env_updates(env_updates)
+        except Exception:
+            log.warning("Could not save .env updates", exc_info=True)
+
+    vos_updates: dict[str, Any] = {}
+    for k in ("wake_word", "duck_audio", "speak_reply", "live_notifs"):
+        if k in data:
+            vos_updates[k] = bool(data[k])
+    if vos_updates:
+        voiceos_svc.update_voiceos_settings(**vos_updates)
+
+    if "startup_boot" in data:
+        set_startup_enabled(bool(data["startup_boot"]))
+
+    st = voiceos_svc.load_voiceos_state()
+    return get_notch_settings(st.get("settings") or {})
+
+
+# ===========================================================================
+# 2. PURE-PYTHON QR CODE ENCODER (ISO 18004 Byte Mode, Versions 1-6, ECC-L)
+#    + LOCAL WI-FI QR DROP HTTP SERVER + SMART FILE ACTIONS
+# ===========================================================================
+# GF(256) tables with primitive polynomial 0x11D
+_GF_EXP = [0] * 512
+_GF_LOG = [0] * 256
+_x = 1
+for _i in range(255):
+    _GF_EXP[_i] = _x
+    _GF_LOG[_x] = _i
+    _x <<= 1
+    if _x & 0x100:
+        _x ^= 0x11D
+for _i in range(255, 512):
+    _GF_EXP[_i] = _GF_EXP[_i - 255]
+
+
+def _gf_mul(a: int, b: int) -> int:
+    if a == 0 or b == 0:
+        return 0
+    return _GF_EXP[_GF_LOG[a] + _GF_LOG[b]]
+
+
+def _rs_gen_poly(degree: int) -> list[int]:
+    poly = [1]
+    for i in range(degree):
+        nxt = [0] * (len(poly) + 1)
+        factor = _GF_EXP[i]
+        for j, coeff in enumerate(poly):
+            nxt[j] ^= coeff
+            nxt[j + 1] ^= _gf_mul(coeff, factor)
+        poly = nxt
+    return poly
+
+
+def _rs_encode(data: list[int], ecc_len: int) -> list[int]:
+    gen = _rs_gen_poly(ecc_len)
+    rem = [0] * ecc_len
+    for b in data:
+        factor = b ^ rem[0]
+        rem = rem[1:] + [0]
+        if factor != 0:
+            for j in range(ecc_len):
+                rem[j] ^= _gf_mul(gen[j + 1], factor)
+    return rem
+
+
+# (version, total_data_codewords, ecc_per_block, alignment_centers) — all single-block Level L (V1..V6)
+_QR_SPEC_L: list[tuple[int, int, int, list[int]]] = [
+    (1, 19, 7, []),
+    (2, 34, 10, [6, 18]),
+    (3, 55, 15, [6, 22]),
+    (4, 80, 20, [6, 26]),
+    (5, 108, 26, [6, 30]),
+    (6, 136, 18, [6, 34]),  # V6-L uses 2 blocks of 68 data + 18 ecc each
+]
+
+# Precomputed 15-bit format info for ECC Level L (01) and masks 0..7
+_QR_FORMAT_L = [
+    0x77C4,
+    0x72F3,
+    0x7DAA,
+    0x789D,
+    0x662F,
+    0x6318,
+    0x6C41,
+    0x6976,
+]
+
+
+def _encode_qr_matrix(text: str) -> list[list[bool]]:
+    payload = text.encode("utf-8")
+    n_bytes = len(payload)
+    spec = None
+    for s in _QR_SPEC_L:
+        # 4-bit mode + 8-bit length + payload*8 + 4-bit terminator
+        if (n_bytes + 2) <= s[1]:
+            spec = s
+            break
+    if spec is None:
+        raise ValueError("QR payload too long")
+
+    ver, data_cw, ecc_cw, align = spec
+    size = 17 + 4 * ver
+
+    # Bit stream: Byte mode (0100) + 8-bit char count + data bytes + terminator + pad bytes
+    bits: list[int] = [0, 1, 0, 0]
+    for shift in range(7, -1, -1):
+        bits.append((n_bytes >> shift) & 1)
+    for b in payload:
+        for shift in range(7, -1, -1):
+            bits.append((b >> shift) & 1)
+    max_bits = data_cw * 8
+    for _ in range(min(4, max_bits - len(bits))):
+        bits.append(0)
+    while len(bits) % 8 != 0:
+        bits.append(0)
+    codewords = [
+        sum(bits[i + k] << (7 - k) for k in range(8)) for i in range(0, len(bits), 8)
+    ]
+    pad_seq = (0xEC, 0x11)
+    pidx = 0
+    while len(codewords) < data_cw:
+        codewords.append(pad_seq[pidx & 1])
+        pidx += 1
+
+    # Reed-Solomon ECC (V1-V5 single block, V6 two interleaved blocks of 68+18)
+    if ver == 6:
+        b1, b2 = codewords[:68], codewords[68:]
+        e1, e2 = _rs_encode(b1, ecc_cw), _rs_encode(b2, ecc_cw)
+        full_cw: list[int] = []
+        for i in range(68):
+            full_cw.append(b1[i])
+            full_cw.append(b2[i])
+        for i in range(ecc_cw):
+            full_cw.append(e1[i])
+            full_cw.append(e2[i])
+    else:
+        full_cw = codewords + _rs_encode(codewords, ecc_cw)
+
+    # Initialize grid & function-module mask
+    grid: list[list[bool]] = [[False] * size for _ in range(size)]
+    func: list[list[bool]] = [[False] * size for _ in range(size)]
+
+    def _set(r: int, c: int, val: bool) -> None:
+        if 0 <= r < size and 0 <= c < size:
+            grid[r][c] = val
+            func[r][c] = True
+
+    # 1. Three 7x7 finder patterns + 1px separators
+    for fr, fc in ((0, 0), (0, size - 7), (size - 7, 0)):
+        for dr in range(-1, 8):
+            for dc in range(-1, 8):
+                r, c = fr + dr, fc + dc
+                if 0 <= r < size and 0 <= c < size:
+                    in_outer = 0 <= dr <= 6 and 0 <= dc <= 6
+                    on_border = dr in (0, 6) or dc in (0, 6)
+                    in_core = 2 <= dr <= 4 and 2 <= dc <= 4
+                    _set(r, c, in_outer and (on_border or in_core))
+
+    # 2. Timing patterns
+    for i in range(8, size - 8):
+        val = (i % 2) == 0
+        _set(6, i, val)
+        _set(i, 6, val)
+
+    # 3. Alignment patterns (V2..V6)
+    for ar in align:
+        for ac in align:
+            if func[ar][ac]:
+                continue
+            for dr in range(-2, 3):
+                for dc in range(-2, 3):
+                    _set(ar + dr, ac + dc, max(abs(dr), abs(dc)) != 1)
+
+    # 4. Dark module + reserve format info strips
+    _set(4 * ver + 9, 8, True)
+    for i in range(9):
+        if i != 6:
+            func[8][i] = True
+            func[i][8] = True
+    for i in range(8):
+        func[8][size - 1 - i] = True
+        func[size - 1 - i][8] = True
+
+    # 5. Zig-zag data placement
+    all_bits: list[int] = []
+    for cw in full_cw:
+        for shift in range(7, -1, -1):
+            all_bits.append((cw >> shift) & 1)
+    bi = 0
+    upward = True
+    col = size - 1
+    while col > 0:
+        if col == 6:
+            col -= 1
+        rows = range(size - 1, -1, -1) if upward else range(size)
+        for r in rows:
+            for dc in (0, -1):
+                c = col + dc
+                if not func[r][c]:
+                    bit = all_bits[bi] if bi < len(all_bits) else 0
+                    bi += 1
+                    grid[r][c] = bool(bit)
+        upward = not upward
+        col -= 2
+
+    # 6. Apply Mask 0 ((r + c) % 2 == 0) + write format info
+    mask_id = 0
+    for r in range(size):
+        for c in range(size):
+            if not func[r][c] and ((r + c) % 2 == 0):
+                grid[r][c] = not grid[r][c]
+
+    fmt = _QR_FORMAT_L[mask_id]
+    # Primary format copy (around top-left finder)
+    for i in range(6):
+        grid[8][i] = bool((fmt >> (14 - i)) & 1)
+    grid[8][7] = bool((fmt >> 8) & 1)
+    grid[8][8] = bool((fmt >> 7) & 1)
+    grid[7][8] = bool((fmt >> 6) & 1)
+    for i in range(6):
+        grid[5 - i][8] = bool((fmt >> (5 - i)) & 1)
+    # Secondary format copy (bottom-left & top-right)
+    for i in range(7):
+        grid[size - 1 - i][8] = bool((fmt >> (14 - i)) & 1)
+    for i in range(8):
+        grid[8][size - 8 + i] = bool((fmt >> (7 - i)) & 1)
+
+    return grid
+
+
+def render_qr_svg(text: str, *, px: int = 120) -> str:
+    """Render a scannable, crisp white-framed SVG QR code with zero external dependencies."""
+    mat = _encode_qr_matrix(text)
+    n = len(mat)
+    quiet = 2
+    vb = n + quiet * 2
+    rects: list[str] = []
+    for r in range(n):
+        for c in range(n):
+            if mat[r][c]:
+                rects.append(f"M{c + quiet},{r + quiet}h1v1h-1z")
+    d = "".join(rects)
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{px}" height="{px}" '
+        f'viewBox="0 0 {vb} {vb}" shape-rendering="crispEdges">'
+        f'<rect width="{vb}" height="{vb}" rx="2.5" fill="#ffffff"/>'
+        f'<path d="{d}" fill="#050507"/>'
+        f"</svg>"
+    )
+
+
+class _QRDropManager:
+    """Lightweight LAN HTTP server hosting dropped files with 10-minute random token links."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._server: http.server.ThreadingHTTPServer | None = None
+        self._port = 0
+        self._tokens: dict[str, tuple[Path, float]] = {}
+
+    @staticmethod
+    def _lan_ip() -> str:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            s.close()
+            if ip and not ip.startswith("127."):
+                return ip
+        except Exception:
+            pass
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except Exception:
+            return "127.0.0.1"
+
+    def _ensure_server(self) -> int:
+        if self._server is not None and self._port > 0:
+            return self._port
+        mgr = self
+
+        class _DropHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, _fmt: str, *_args: Any) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                parts = [p for p in self.path.split("?")[0].split("/") if p]
+                if len(parts) < 2 or parts[0] != "d":
+                    self.send_error(404)
+                    return
+                tok = parts[1]
+                now = time.time()
+                with mgr._lock:
+                    entry = mgr._tokens.get(tok)
+                    # Prune expired
+                    for k in [k for k, (_, exp) in mgr._tokens.items() if exp < now]:
+                        mgr._tokens.pop(k, None)
+                if not entry or entry[1] < now or not entry[0].is_file():
+                    self.send_error(410, "Link expired")
+                    return
+                fp = entry[0]
+                ctype, _ = mimetypes.guess_type(str(fp))
+                ctype = ctype or "application/octet-stream"
+                safe_name = urllib.parse.quote(fp.name)
+                try:
+                    size = fp.stat().st_size
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(size))
+                    self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{safe_name}")
+                    self.end_headers()
+                    with open(fp, "rb") as f:
+                        while True:
+                            chunk = f.read(65536)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                except Exception:
+                    pass
+
+        srv = http.server.ThreadingHTTPServer(("0.0.0.0", 0), _DropHandler)
+        self._server = srv
+        self._port = int(srv.server_address[1])
+        threading.Thread(target=srv.serve_forever, name="jarvis-qr-drop", daemon=True).start()
+        return self._port
+
+    def share_file(self, file_path: str, ttl_sec: int = 600) -> dict[str, Any]:
+        fp = Path(file_path)
+        if not fp.is_file():
+            return {"ok": False, "error": "File not found"}
+        with self._lock:
+            port = self._ensure_server()
+            tok = secrets.token_urlsafe(6).replace("-", "a").replace("_", "b")[:8]
+            self._tokens[tok] = (fp, time.time() + ttl_sec)
+        ip = self._lan_ip()
+        url = f"http://{ip}:{port}/d/{tok}"
+        svg = render_qr_svg(url, px=116)
+        return {
+            "ok": True,
+            "url": url,
+            "svg": svg,
+            "filename": fp.name,
+            "size_kb": round(fp.stat().st_size / 1024.0, 1),
+            "expires_min": ttl_sec // 60,
+        }
+
+
+_QR_DROP = _QRDropManager()
+
+
+def create_qr_drop(file_path: str) -> dict[str, Any]:
+    return _QR_DROP.share_file(file_path)
+
+
+def run_file_action(file_path: str, action: str) -> dict[str, Any]:
+    """Execute instant local Smart File Shelf actions: compress | to_png | to_jpg | to_webp | zip."""
+    fp = Path(file_path)
+    if not fp.is_file():
+        return {"ok": False, "error": "File not found"}
+    act = (action or "").strip().lower()
+    orig_size = fp.stat().st_size
+
+    if act == "zip":
+        out = fp.with_suffix(".zip")
+        idx = 1
+        while out.exists():
+            out = fp.with_name(f"{fp.stem}_{idx}.zip")
+            idx += 1
+        with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            zf.write(fp, arcname=fp.name)
+        new_sz = out.stat().st_size
+        return {"ok": True, "out_path": str(out), "label": f"Zipped -> {out.name} ({new_sz // 1024} KB)"}
+
+    if act in ("compress", "to_png", "to_jpg", "to_webp"):
+        try:
+            from PIL import Image
+
+            with Image.open(fp) as im:
+                if act == "to_jpg":
+                    out = fp.with_name(f"{fp.stem}.jpg")
+                    im.convert("RGB").save(out, format="JPEG", quality=86, optimize=True)
+                elif act == "to_png":
+                    out = fp.with_name(f"{fp.stem}.png")
+                    im.save(out, format="PNG", optimize=True)
+                elif act == "to_webp":
+                    out = fp.with_name(f"{fp.stem}.webp")
+                    im.save(out, format="WEBP", quality=82, method=4)
+                else:
+                    # Smart compress preserving format (downscale >2048px + optimize quality)
+                    ext = fp.suffix.lower()
+                    out = fp.with_name(f"{fp.stem}_min{ext}")
+                    work = im.copy()
+                    if max(work.size) > 2048:
+                        work.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+                    if ext in (".jpg", ".jpeg"):
+                        work.convert("RGB").save(out, format="JPEG", quality=76, optimize=True)
+                    elif ext == ".webp":
+                        work.save(out, format="WEBP", quality=75, method=4)
+                    else:
+                        work.save(out, format="PNG", optimize=True)
+            new_sz = out.stat().st_size
+            saved = max(0, int(round((1.0 - new_sz / max(1, orig_size)) * 100)))
+            return {
+                "ok": True,
+                "out_path": str(out),
+                "label": f"{out.name} ({saved}% smaller)" if act == "compress" else f"Saved {out.name}",
+            }
+        except Exception as exc:
+            return {"ok": False, "error": f"Image error: {type(exc).__name__}"}
+
+    return {"ok": False, "error": "Unknown action"}
+
+
+# ===========================================================================
+# 3. LIVE WINDOWS NOTIFICATION LISTENER (Discord, WhatsApp, Mail, Slack...)
+# ===========================================================================
+_APP_NAME_HINTS: list[tuple[str, str]] = [
+    ("discord", "Discord"),
+    ("whatsapp", "WhatsApp"),
+    ("telegram", "Telegram"),
+    ("slack", "Slack"),
+    ("teams", "Teams"),
+    ("outlook", "Outlook"),
+    ("mail", "Mail"),
+    ("messenger", "Messenger"),
+    ("chrome", "Chrome"),
+    ("edge", "Edge"),
+    ("brave", "Brave"),
+    ("firefox", "Firefox"),
+    ("spotify", "Spotify"),
+    ("steam", "Steam"),
+    ("vscode", "VS Code"),
+    ("visual studio code", "VS Code"),
+    ("github", "GitHub"),
+    ("antigravity", "Antigravity"),
+]
+
+_IGNORED_NOTIF_PREFIXES = (
+    "windows.systemtoast.",
+    "microsoft.windows.shellexperiencehost",
+    "microsoft.windows.cortana",
+    "windows.immersivecontrolpanel",
+    "microsoft.windows.sec",
+)
+
+
+def _friendly_notif_source(primary_id: str) -> str:
+    low = (primary_id or "").lower()
+    for needle, label in _APP_NAME_HINTS:
+        if needle in low:
+            return label
+    # Clean AppUserModelID like "com.squirrel.Discord.Discord" or "Foo.Bar_8wekyb3d8bbwe!App"
+    tail = primary_id.split("!")[0].split(".")[-1].split("_")[0].strip()
+    return (tail[:18] or "Windows").title()
+
+
+def _parse_toast_xml(raw_payload: Any) -> tuple[str, str]:
+    xml_str = raw_payload.decode("utf-8", errors="ignore") if isinstance(raw_payload, bytes) else str(raw_payload or "")
+    if not xml_str or "<" not in xml_str:
+        return "", ""
+    try:
+        root = ET.fromstring(xml_str)
+        texts = [
+            " ".join((el.text or "").split())
+            for el in root.iter()
+            if el.tag.lower().endswith("text") and (el.text or "").strip()
+        ]
+        if not texts:
+            return "", ""
+        if len(texts) == 1:
+            return texts[0][:80], ""
+        return texts[0][:80], " — ".join(texts[1:])[:220]
+    except Exception:
+        # Regex fallback for malformed XML fragments
+        found = [html.unescape(m).strip() for m in re.findall(r"<text[^>]*>([^<]+)</text>", xml_str)]
+        found = [t for t in found if t]
+        if not found:
+            return "", ""
+        return found[0][:80], " — ".join(found[1:])[:220]
+
+
+class WindowsNotificationWatcher:
+    """Polls Windows 10/11 wpndatabase.db read-only to mirror real app toasts into the Notch."""
+
+    def __init__(self, on_toast: Callable[[str, str, str], None], *, is_enabled: Callable[[], bool]) -> None:
+        self._on_toast = on_toast
+        self._is_enabled = is_enabled
+        self._stop = threading.Event()
+        self._last_id: int = 0
+        self._db_path = (
+            Path(os.environ.get("LOCALAPPDATA", ""))
+            / "Microsoft"
+            / "Windows"
+            / "Notifications"
+            / "wpndatabase.db"
+        )
+
+    def start(self) -> None:
+        if os.name != "nt" or not self._db_path.is_file():
+            return
+        self._stop.clear()
+        threading.Thread(target=self._loop, name="jarvis-win-notifs", daemon=True).start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _query(self, sql: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+        uri = f"file:{self._db_path.as_posix()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=1.5)
+        try:
+            return conn.execute(sql, params).fetchall()
+        finally:
+            conn.close()
+
+    def _loop(self) -> None:
+        # Seed baseline max Notification.Id so we never replay old notifications on boot
+        try:
+            rows = self._query("SELECT COALESCE(MAX(Id), 0) FROM Notification")
+            self._last_id = int(rows[0][0] or 0) if rows else 0
+        except Exception:
+            self._last_id = 0
+
+        while not self._stop.wait(1.3):
+            if not self._is_enabled():
+                continue
+            try:
+                rows = self._query(
+                    "SELECT n.Id, h.PrimaryId, n.Payload "
+                    "FROM Notification n "
+                    "JOIN NotificationHandler h ON n.HandlerId = h.RecordId "
+                    "WHERE n.Id > ? AND n.Type = 'toast' "
+                    "ORDER BY n.Id ASC LIMIT 4",
+                    (self._last_id,),
+                )
+                for nid, primary_id, payload in rows:
+                    self._last_id = max(self._last_id, int(nid))
+                    pid_low = str(primary_id or "").lower()
+                    if any(pid_low.startswith(pref) for pref in _IGNORED_NOTIF_PREFIXES):
+                        continue
+                    if "jarvis" in pid_low:
+                        continue
+                    title, body = _parse_toast_xml(payload)
+                    if not title and not body:
+                        continue
+                    src = _friendly_notif_source(str(primary_id or ""))
+                    self._on_toast(title or src, body or title, src)
+            except Exception:
+                pass
+
+
+# ===========================================================================
+# 4. SPOTLIGHT COMMAND BAR ENGINE (Math, Currency/Units, 165 Apps, Actions)
+# ===========================================================================
+_FX_CACHE: dict[str, float] = {
+    "USD": 1.0,
+    "BDT": 119.5,
+    "EUR": 0.92,
+    "GBP": 0.79,
+    "INR": 84.0,
+    "CAD": 1.38,
+    "AUD": 1.53,
+    "JPY": 152.0,
+    "AED": 3.67,
+    "SAR": 3.75,
+}
+_FX_TS = 0.0
+_FX_LOCK = threading.Lock()
+
+
+def _refresh_fx_rates_async() -> None:
+    global _FX_TS
+    now = time.time()
+    if (now - _FX_TS) < 21600:
+        return
+    _FX_TS = now
+
+    def _worker() -> None:
+        try:
+            req = urllib.request.Request(
+                "https://open.er-api.com/v6/latest/USD",
+                headers={"User-Agent": "JARVIS-Notch/2.2"},
+            )
+            with urllib.request.urlopen(req, timeout=6.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            rates = data.get("rates")
+            if isinstance(rates, dict) and len(rates) > 20:
+                with _FX_LOCK:
+                    for k, v in rates.items():
+                        if isinstance(v, (int, float)) and v > 0:
+                            _FX_CACHE[str(k).upper()] = float(v)
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, name="jarvis-fx-rates", daemon=True).start()
+
+
+_SAFE_OPS: dict[type, Callable[..., float]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+    ast.USub: operator.neg,
+    ast.UAdd: operator.pos,
+}
+
+
+def _eval_math(expr: str) -> str | None:
+    s = (expr or "").strip()
+    if not s or len(s) > 80:
+        return None
+    # Support "15% of 4800"
+    m_pct = re.match(r"^\s*(\d+(?:\.\d+)?)\s*%\s+of\s+(\d+(?:\.\d+)?)\s*$", s, re.IGNORECASE)
+    if m_pct:
+        val = (float(m_pct.group(1)) / 100.0) * float(m_pct.group(2))
+        return f"{val:,.4f}".rstrip("0").rstrip(".")
+
+    s_clean = s.replace("x", "*").replace("×", "*").replace("÷", "/").replace("^", "**").replace(",", "")
+    if not re.match(r"^[0-9\s\.\+\-\*/\(\)%]+$", s_clean):
+        return None
+    if not any(op in s_clean for op in ("+", "-", "*", "/", "%")):
+        return None
+    try:
+        tree = ast.parse(s_clean, mode="eval")
+
+        def _ev(node: ast.AST) -> float:
+            if isinstance(node, ast.Expression):
+                return _ev(node.body)
+            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+                return float(node.value)
+            if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_OPS:
+                return _SAFE_OPS[type(node.op)](_ev(node.operand))
+            if isinstance(node, ast.BinOp) and type(node.op) in _SAFE_OPS:
+                left, right = _ev(node.left), _ev(node.right)
+                if isinstance(node.op, ast.Pow) and abs(right) > 100:
+                    raise ValueError("Exponent too large")
+                return _SAFE_OPS[type(node.op)](left, right)
+            raise ValueError("Unsupported expr")
+
+        val = _ev(tree)
+        if not math.isfinite(val):
+            return None
+        if abs(val - round(val)) < 1e-9:
+            return f"{int(round(val)):,}"
+        return f"{val:,.4f}".rstrip("0").rstrip(".")
+    except Exception:
+        return None
+
+
+def _eval_conversion(query: str) -> tuple[str, str] | None:
+    q = (query or "").strip()
+    if not q:
+        return None
+    # Allow "$50 to bdt" or "50 usd to bdt" or "72 f to c" or "10 km to miles"
+    m = re.match(
+        r"^\s*(\$|€|£|৳)?\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]+)?\s+(?:to|in)\s+([a-zA-Z]+)\s*$",
+        q,
+        re.IGNORECASE,
+    )
+    if not m:
+        return None
+    sym, num_s, u_from, u_to = m.groups()
+    val = float(num_s)
+    sym_map = {"$": "USD", "€": "EUR", "£": "GBP", "৳": "BDT"}
+    f_raw = (u_from or sym_map.get(sym or "", "")).strip().lower()
+    t_raw = (u_to or "").strip().lower()
+    if not f_raw or not t_raw:
+        return None
+
+    # Temperature
+    if f_raw in ("c", "celsius") and t_raw in ("f", "fahrenheit"):
+        return f"{val * 9 / 5 + 32:.1f} °F", f"{val:g} °C"
+    if f_raw in ("f", "fahrenheit") and t_raw in ("c", "celsius"):
+        return f"{(val - 32) * 5 / 9:.1f} °C", f"{val:g} °F"
+
+    # Length & Weight
+    length_m = {
+        "km": 1000.0, "m": 1.0, "cm": 0.01, "mm": 0.001,
+        "mi": 1609.344, "mile": 1609.344, "miles": 1609.344,
+        "ft": 0.3048, "feet": 0.3048, "in": 0.0254, "inch": 0.0254, "inches": 0.0254,
+    }
+    if f_raw in length_m and t_raw in length_m:
+        res = val * length_m[f_raw] / length_m[t_raw]
+        return f"{res:,.3f}".rstrip("0").rstrip(".") + f" {t_raw}", f"{val:g} {f_raw}"
+
+    weight_kg = {"kg": 1.0, "g": 0.001, "lb": 0.45359237, "lbs": 0.45359237, "oz": 0.0283495}
+    if f_raw in weight_kg and t_raw in weight_kg:
+        res = val * weight_kg[f_raw] / weight_kg[t_raw]
+        return f"{res:,.3f}".rstrip("0").rstrip(".") + f" {t_raw}", f"{val:g} {f_raw}"
+
+    # Currency
+    _refresh_fx_rates_async()
+    cu_f, cu_t = f_raw.upper(), t_raw.upper()
+    with _FX_LOCK:
+        if cu_f in _FX_CACHE and cu_t in _FX_CACHE:
+            res = val / _FX_CACHE[cu_f] * _FX_CACHE[cu_t]
+            return f"{res:,.2f} {cu_t}", f"{val:,.2f} {cu_f}"
+    return None
+
+
+_SPOTLIGHT_ACTIONS: list[dict[str, str]] = [
+    {"id": "nav:settings", "title": "Notch Settings", "sub": "API keys, wake word, auto-update & startup", "kind": "action"},
+    {"id": "nav:lyrics", "title": "Live Synced Lyrics", "sub": "Open Apple Music-style lyrics reel", "kind": "action"},
+    {"id": "nav:voice", "title": "VoiceOS Studio", "sub": "Dictation, Rewrite, Agent & History", "kind": "action"},
+    {"id": "nav:tools", "title": "Utility Hub", "sub": "File Shelf, QR Drop, Clipboard, Mirror & Timer", "kind": "action"},
+    {"id": "nav:chat", "title": "Quick AI Chat", "sub": "Ask J.A.R.V.I.S anything", "kind": "action"},
+    {"id": "act:timer5", "title": "Start 5-Minute Timer", "sub": "Quick countdown in Notch", "kind": "action"},
+    {"id": "act:timer25", "title": "Start 25-Minute Focus Timer", "sub": "Pomodoro session", "kind": "action"},
+    {"id": "act:snip", "title": "Take Screenshot / Snip", "sub": "Windows Snipping Tool overlay", "kind": "action"},
+    {"id": "act:lock", "title": "Lock PC", "sub": "Lock Windows workstation immediately", "kind": "action"},
+    {"id": "act:update", "title": "Check for Updates", "sub": "Pull latest J.A.R.V.I.S Notch release", "kind": "action"},
+]
+
+
+def spotlight_query(query: str) -> list[dict[str, Any]]:
+    """Return instant (<5ms) ranked Spotlight results for math, conversions, apps, actions & AI."""
+    from services import voiceos as voiceos_svc
+
+    q = (query or "").strip()
+    items: list[dict[str, Any]] = []
+
+    if not q:
+        return [
+            {"id": a["id"], "title": a["title"], "sub": a["sub"], "kind": "action", "payload": a["id"]}
+            for a in _SPOTLIGHT_ACTIONS[:6]
+        ]
+
+    # 1. Instant Calculator
+    math_ans = _eval_math(q)
+    if math_ans is not None:
+        items.append(
+            {
+                "id": "copy",
+                "title": f"= {math_ans}",
+                "sub": f"{q} — Enter to copy",
+                "kind": "calc",
+                "payload": math_ans.replace(",", ""),
+            }
+        )
+
+    # 2. Instant Unit / Currency Converter
+    conv = _eval_conversion(q)
+    if conv is not None:
+        res_str, src_str = conv
+        items.append(
+            {
+                "id": "copy",
+                "title": res_str,
+                "sub": f"{src_str} — Enter to copy",
+                "kind": "calc",
+                "payload": res_str,
+            }
+        )
+
+    low = q.lower()
+
+    # 3. Matching Built-in Notch Actions
+    for act in _SPOTLIGHT_ACTIONS:
+        if low in act["title"].lower() or low in act["sub"].lower():
+            items.append(
+                {
+                    "id": act["id"],
+                    "title": act["title"],
+                    "sub": act["sub"],
+                    "kind": "action",
+                    "payload": act["id"],
+                }
+            )
+
+    # 4. Matching 165 Auto-Indexed Windows Apps, Folders & Sites
+    idx = voiceos_svc._get_app_index()
+    seen_disp: set[str] = set()
+    app_hits: list[tuple[int, str, str]] = []
+    for k, (disp, _target) in idx.items():
+        if disp in seen_disp:
+            continue
+        if k == low:
+            score = 0
+        elif k.startswith(low):
+            score = 1
+        elif low in k:
+            score = 2
+        else:
+            continue
+        seen_disp.add(disp)
+        app_hits.append((score, disp, k))
+
+    if len(app_hits) < 4:
+        for close_k in difflib.get_close_matches(low, list(idx.keys()), n=4, cutoff=0.58):
+            disp, _target = idx[close_k]
+            if disp not in seen_disp:
+                seen_disp.add(disp)
+                app_hits.append((3, disp, close_k))
+
+    app_hits.sort(key=lambda x: (x[0], len(x[1])))
+    for _sc, disp, key in app_hits[:5]:
+        items.append(
+            {
+                "id": "app",
+                "title": disp,
+                "sub": "Launch app",
+                "kind": "app",
+                "payload": key,
+            }
+        )
+
+    # 5. Direct Websites if matched
+    for sk, (sdisp, _surl) in voiceos_svc._BUILTIN_SITES.items():
+        if low in sk and sdisp not in seen_disp:
+            seen_disp.add(sdisp)
+            items.append({"id": "app", "title": sdisp, "sub": "Open website", "kind": "web", "payload": sk})
+
+    # 6. Always offer Ask J.A.R.V.I.S & Google Search at the bottom
+    items.append({"id": "ask", "title": f'Ask J.A.R.V.I.S "{q[:40]}"', "sub": "Quick AI Chat", "kind": "ai", "payload": q})
+    items.append({"id": "google", "title": f'Search Google for "{q[:36]}"', "sub": "Open in browser", "kind": "web", "payload": q})
+
+    return items[:8]

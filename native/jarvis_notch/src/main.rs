@@ -510,6 +510,7 @@ fn main() {
         let mut prev_lbtn = false;
         let mut prev_hk_dash = false;
         let mut prev_hk_voice = false;
+        let mut prev_hk_spot = false;
         let mut prev_hk_dict = false;
         let mut prev_hk_repaste = false;
         let mut prev_esc = false;
@@ -594,16 +595,19 @@ fn main() {
             let ralt = key_down(VK_RMENU);
             let hk_dash = ctrl && !alt && key_down(VK_OEM_2);
             let hk_voice = ctrl && alt && key_down(VK_SPACE);
+            let hk_spot = alt && !ctrl && !shift && key_down(VK_SPACE);
             let hk_dict = ctrl && shift && !alt && key_down(VK_D);
             let hk_repaste = !ctrl && alt && shift && key_down(VK_Z);
             let esc = key_down(VK_ESCAPE);
             let trigger_dash = hk_dash && !prev_hk_dash;
             let trigger_voice = hk_voice && !prev_hk_voice;
+            let trigger_spot = hk_spot && !prev_hk_spot;
             let trigger_dict = hk_dict && !prev_hk_dict;
             let trigger_repaste = hk_repaste && !prev_hk_repaste;
             let trigger_esc = esc && !prev_esc;
             prev_hk_dash = hk_dash;
             prev_hk_voice = hk_voice;
+            prev_hk_spot = hk_spot;
             prev_hk_dict = hk_dict;
             prev_hk_repaste = hk_repaste;
             prev_esc = esc;
@@ -744,6 +748,7 @@ fn main() {
                 "clickOut": click_outside,
                 "hkDash": trigger_dash,
                 "hkVoice": trigger_voice,
+                "hkSpotlight": trigger_spot,
                 "hkDictToggle": trigger_dict,
                 "hkRepaste": trigger_repaste,
                 "dictHold": dict_hold_active,
