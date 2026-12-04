@@ -481,6 +481,51 @@ class _QRDropManager:
 
     @staticmethod
     def _lan_ip() -> str:
+        """Return the real physical Wi-Fi / Ethernet LAN IPv4, skipping VPNs & virtual adapters (WARP, WSL, Hyper-V)."""
+        if os.name == "nt":
+            try:
+                ps = (
+                    "Get-NetIPAddress -AddressFamily IPv4 | "
+                    "Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.AddressState -eq 'Preferred' } | "
+                    "Select-Object InterfaceAlias,IPAddress | ConvertTo-Json -Compress"
+                )
+                out = subprocess.check_output(
+                    ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=4.0,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                ).strip()
+                items = json.loads(out or "[]")
+                if isinstance(items, dict):
+                    items = [items]
+                bad_iface = (
+                    "warp", "vethernet", "wsl", "hyper-v", "virtual", "vmware", "vbox",
+                    "docker", "tailscale", "wireguard", "zerotier", "nord", "proton",
+                    "tap", "tun", "vpn", "loopback", "bluetooth",
+                )
+                ranked: list[tuple[int, str]] = []
+                for it in items:
+                    alias = str(it.get("InterfaceAlias") or "").lower()
+                    ip = str(it.get("IPAddress") or "").strip()
+                    if not ip or any(b in alias for b in bad_iface):
+                        continue
+                    # Prefer Wi-Fi / Ethernet on private 192.168.x.x / 10.x.x.x subnets
+                    score = 50
+                    if "wi-fi" in alias or "wifi" in alias or "wlan" in alias:
+                        score = 0
+                    elif "ethernet" in alias:
+                        score = 1
+                    if ip.startswith("192.168."):
+                        score -= 10
+                    elif ip.startswith("10."):
+                        score -= 5
+                    ranked.append((score, ip))
+                if ranked:
+                    ranked.sort(key=lambda x: x[0])
+                    return ranked[0][1]
+            except Exception:
+                pass
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.connect(("8.8.8.8", 80))
@@ -510,10 +555,10 @@ class _QRDropManager:
                     self.send_error(404)
                     return
                 tok = parts[1]
+                mode = parts[2] if len(parts) >= 3 else "page"
                 now = time.time()
                 with mgr._lock:
                     entry = mgr._tokens.get(tok)
-                    # Prune expired
                     for k in [k for k, (_, exp) in mgr._tokens.items() if exp < now]:
                         mgr._tokens.pop(k, None)
                 if not entry or entry[1] < now or not entry[0].is_file():
@@ -522,13 +567,49 @@ class _QRDropManager:
                 fp = entry[0]
                 ctype, _ = mimetypes.guess_type(str(fp))
                 ctype = ctype or "application/octet-stream"
+                size = fp.stat().st_size
+
+                if mode == "page":
+                    is_img = ctype.startswith("image/")
+                    size_str = f"{size / 1048576:.2f} MB" if size >= 1048576 else f"{max(1, round(size / 1024))} KB"
+                    esc_name = html.escape(fp.name)
+                    preview_html = (
+                        f'<img src="/d/{tok}/raw" style="max-width:100%;max-height:280px;border-radius:16px;'
+                        'margin:14px 0;object-fit:contain;background:#000" />'
+                        if is_img
+                        else ""
+                    )
+                    page_html = (
+                        "<!doctype html><html><head><meta charset='utf-8'>"
+                        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                        f"<title>{esc_name} — J.A.R.V.I.S Drop</title>"
+                        "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+                        "background:#050507;color:#fff;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:20px;box-sizing:border-box}"
+                        ".card{width:100%;max-width:360px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);"
+                        "border-radius:24px;padding:24px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.6)}"
+                        ".pill{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;"
+                        "color:#38bdf8;background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.28);padding:4px 10px;border-radius:99px}"
+                        "h1{font-size:18px;margin:14px 0 4px;word-break:break-word}p{font-size:13px;color:rgba(255,255,255,.6);margin:0 0 18px}"
+                        ".btn{display:block;width:100%;padding:14px;border-radius:14px;background:#0a84ff;color:#fff;"
+                        "font-size:15px;font-weight:700;text-decoration:none;box-sizing:border-box}</style></head>"
+                        f"<body><div class='card'><span class='pill'>J.A.R.V.I.S QR Drop</span>"
+                        f"<h1>{esc_name}</h1><p>{size_str} · Local Wi-Fi Transfer</p>{preview_html}"
+                        f"<a class='btn' href='/d/{tok}/get'>Download File</a></div></body></html>"
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(page_html)))
+                    self.end_headers()
+                    self.wfile.write(page_html)
+                    return
+
                 safe_name = urllib.parse.quote(fp.name)
                 try:
-                    size = fp.stat().st_size
                     self.send_response(200)
                     self.send_header("Content-Type", ctype)
                     self.send_header("Content-Length", str(size))
-                    self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{safe_name}")
+                    if mode != "raw":
+                        self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{safe_name}")
                     self.end_headers()
                     with open(fp, "rb") as f:
                         while True:
