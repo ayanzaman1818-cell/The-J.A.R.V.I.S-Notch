@@ -98,8 +98,18 @@ if ((Test-Path (Join-Path $ScriptDir "main.py")) -and (Test-Path (Join-Path $Scr
             Remove-Item $tmpZip, $tmpExt -Recurse -Force -ErrorAction SilentlyContinue
         }
     } elseif ((Test-Path (Join-Path $InstallDir ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
-        Write-Ok "Updating existing installation..."
+        Write-Ok "Updating existing Git installation..."
         & git -C $InstallDir pull --ff-only 2>$null
+    } else {
+        Write-Ok "Updating existing installation from latest archive..."
+        $tmpZip = Join-Path $env:TEMP "jarvis-notch-main.zip"
+        $tmpExt = Join-Path $env:TEMP "jarvis-notch-extract"
+        Invoke-WebRequest -Uri $ZipUrl -OutFile $tmpZip -UseBasicParsing
+        if (Test-Path $tmpExt) { Remove-Item $tmpExt -Recurse -Force }
+        Expand-Archive -Path $tmpZip -DestinationPath $tmpExt -Force
+        $inner = Get-ChildItem $tmpExt -Directory | Select-Object -First 1
+        Copy-Item -Path (Join-Path $inner.FullName "*") -Destination $InstallDir -Recurse -Force
+        Remove-Item $tmpZip, $tmpExt -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -239,15 +249,37 @@ if ($AutoStart -notmatch "^[nN]") {
     Write-Ok "Enabled auto-start on Windows login!"
 }
 
-# 7. Launch immediately!
+# 7. Launch immediately & verify live health!
 Write-Step "Launching The J.A.R.V.I.S Notch..."
 Start-Process -FilePath "wscript.exe" -ArgumentList "`"$LauncherVbs`"" -WorkingDirectory $InstallDir
 
-Write-Host ""
-Write-Host "  =====================================================" -ForegroundColor Green
-Write-Host "    J.A.R.V.I.S Notch is LIVE at the top of your screen!" -ForegroundColor White
-Write-Host "    - Hover top-center or press Ctrl+/ to open Dashboard" -ForegroundColor Gray
-Write-Host "    - Say 'JARVIS, open Spotify' for hands-free commands" -ForegroundColor Gray
-Write-Host "    - Hold Right Alt anywhere to dictate or rewrite text" -ForegroundColor Gray
-Write-Host "  =====================================================" -ForegroundColor Green
-Write-Host ""
+$LiveOk = $false
+for ($i = 0; $i -lt 16; $i++) {
+    Start-Sleep -Milliseconds 500
+    try {
+        $st = Invoke-RestMethod -Uri "http://127.0.0.1:18765/state" -TimeoutSec 2
+        if ($st) { $LiveOk = $true; break }
+    } catch {}
+}
+
+if ($LiveOk) {
+    Write-Ok "Notch API bridge & native Rust UI verified online!"
+    Write-Host ""
+    Write-Host "  =====================================================" -ForegroundColor Green
+    Write-Host "    J.A.R.V.I.S Notch is LIVE at the top of your screen!" -ForegroundColor White
+    Write-Host "    - Move your mouse to the TOP-CENTER edge or press Ctrl+/" -ForegroundColor Gray
+    Write-Host "      (when idle with no music, the notch hides flush at 0px)" -ForegroundColor DarkGray
+    Write-Host "    - Say 'JARVIS, open Spotify' for hands-free commands" -ForegroundColor Gray
+    Write-Host "    - Hold Right Alt anywhere to dictate or rewrite text" -ForegroundColor Gray
+    Write-Host "  =====================================================" -ForegroundColor Green
+    Write-Host ""
+} else {
+    Write-Warn "The Notch backend didn't respond within 8 seconds. Running a diagnostic check:"
+    $LogFile = Join-Path $InstallDir "jarvis.log"
+    if (Test-Path $LogFile) {
+        Get-Content $LogFile -Tail 15 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkYellow }
+    } else {
+        Write-Warn "Running main.py directly to display any startup error:"
+        & $VenvPy (Join-Path $InstallDir "main.py") --desktop-only
+    }
+}
