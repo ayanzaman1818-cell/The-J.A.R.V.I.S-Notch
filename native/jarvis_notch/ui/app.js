@@ -18,6 +18,8 @@
     idle_bt: [244, 26],
     idle_call: [184, 26],
     hover_call: [232, 36],
+    idle_call_clock: [264, 26],
+    hover_call_clock: [338, 36],
     idle_hud: [212, 26],
     idle_battery: [194, 26],
     idle_download: [248, 26],
@@ -27,6 +29,10 @@
     hover_music: [276, 28],
     idle_music_clock: [326, 26],
     hover_music_clock: [404, 36],
+    idle_music_call: [330, 26],
+    hover_music_call: [408, 36],
+    idle_music_call_clock: [406, 26],
+    hover_music_call_clock: [498, 36],
     dashboard: [646, 150],
     dashboard_music: [492, 150],
     dashboard_music_cal: [762, 152],
@@ -392,9 +398,9 @@
         state === "idle_net" ? "pill-net" :
         state === "idle_bt" ? "pill-bt" :
         state === "idle_download" ? "pill-download" :
-        (state === "idle_call" || state === "hover_call") ? "pill-call" :
+        (state === "idle_call" || state === "hover_call" || state === "idle_call_clock" || state === "hover_call_clock") ? "pill-call" :
         (state === "idle_clock" || state === "hover_clock") ? "pill-clock" :
-        (state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock") ? "pill-music" :
+        (state.startsWith("idle_music") || state.startsWith("hover_music")) ? "pill-music" :
         "";
       document.querySelectorAll(".pill-view").forEach((el) => {
         el.classList.toggle("hidden", el.id !== activePill);
@@ -407,22 +413,29 @@
           svg.classList.add("animate");
         }
       } else if (activePill === "pill-call") {
-        document.getElementById("call-mute-btn").classList.toggle("hidden", state !== "hover_call");
+        const isHov = state === "hover_call" || state === "hover_call_clock";
+        const hasClk = state === "idle_call_clock" || state === "hover_call_clock";
+        document.getElementById("call-mute-btn").classList.toggle("hidden", !isHov);
+        document.getElementById("call-clock-ext").classList.toggle("hidden", !hasClk);
+        document.getElementById("cc-cancel-btn").classList.toggle("hidden", !(hasClk && isHov));
       } else if (activePill === "pill-clock") {
         document.getElementById("clk-hover-lbl").classList.toggle("hidden", state !== "hover_clock");
         document.getElementById("clk-cancel-btn").classList.toggle("hidden", state !== "hover_clock");
       } else if (activePill === "pill-music") {
-        const isHov = state === "hover_music" || state === "hover_music_clock";
-        const hasClk = state === "idle_music_clock" || state === "hover_music_clock";
+        const isHov = state.startsWith("hover_music");
+        const hasCall = state.includes("_call");
+        const hasClk = state.includes("_clock");
         document.getElementById("mini-marquee-wrap").classList.toggle("hidden", isHov);
         document.getElementById("mini-controls").classList.toggle("hidden", !isHov);
+        document.getElementById("music-call-ext").classList.toggle("hidden", !hasCall);
+        document.getElementById("mc-call-mute-btn").classList.toggle("hidden", !(hasCall && isHov));
         document.getElementById("music-clock-ext").classList.toggle("hidden", !hasClk);
         document.getElementById("mc-cancel-btn").classList.toggle("hidden", !(hasClk && isHov));
       }
     }
 
     // Smooth living interior album gradient visibility (colors auto-crossfade at 60fps in animLoop!)
-    const isMusicPill = state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock";
+    const isMusicPill = state.startsWith("idle_music") || state.startsWith("hover_music");
     const isDashMusic = state === "dashboard" && resolveSizeKey("dashboard").startsWith("dashboard_music");
     const isLyrics = state === "lyrics";
     const hasMusic = isMusicActive();
@@ -618,7 +631,7 @@
       const target = Math.max(0.14, driven);
       visBars[i] += (target - visBars[i]) * (target > visBars[i] ? 0.46 : 0.15);
     }
-    if (state === "idle_music" || state === "hover_music" || state === "idle_music_clock" || state === "hover_music_clock") {
+    if (state.startsWith("idle_music") || state.startsWith("hover_music")) {
       const p0 = [Math.round(curPal[0][0]), Math.round(curPal[0][1]), Math.round(curPal[0][2])];
       const p1 = [Math.round(curPal[1][0]), Math.round(curPal[1][1]), Math.round(curPal[1][2])];
       const p2 = [Math.round(curPal[2][0]), Math.round(curPal[2][1]), Math.round(curPal[2][2])];
@@ -649,11 +662,14 @@
         const tgt = Math.max(0.14, lvl * w);
         callBars[i] += (tgt - callBars[i]) * 0.20;
       }
-      if (state === "idle_call" || state === "hover_call") {
+      const callDurTxt = fmtMMSS((Date.now() - callStartTs) / 1000);
+      if (state === "idle_call" || state === "hover_call" || state === "idle_call_clock" || state === "hover_call_clock") {
         const myC = hw.callMuted ? [255, 69, 58] : [48, 209, 88];
         const otC = [255, 159, 10];
         draw6Bars("call-vis", callBars, [myC, myC, myC, otC, otC, otC]);
-        document.getElementById("call-dur").textContent = fmtMMSS((Date.now() - callStartTs) / 1000);
+        document.getElementById("call-dur").textContent = callDurTxt;
+      } else if (state.includes("_call")) {
+        document.getElementById("mc-call-dur").textContent = callDurTxt;
       }
     }
 
@@ -845,6 +861,9 @@
     document.getElementById("call-phone-svg").className = `pill-svg ${callColor}`;
     document.getElementById("call-dur").className = `pill-val ${callColor}`;
     document.getElementById("call-mute-btn").innerHTML = d.callMuted ? ICONS.micOff : ICONS.mic;
+    document.getElementById("mc-call-phone").className = `pill-svg ${callColor}`;
+    document.getElementById("mc-call-dur").className = `pill-val ${callColor}`;
+    document.getElementById("mc-call-mute-btn").innerHTML = d.callMuted ? ICONS.micOff : ICONS.mic;
 
     // Resolve Idle / Hover Micro-Pill State Machine with silky hysteresis (zero jitter/slamming)
     if (!EXPANDED.has(state)) {
@@ -914,6 +933,9 @@
       else if (nowMs < netUntil) desired = "idle_net";
       else if (nowMs < battUntil) desired = "idle_battery";
       else if (dlActive) desired = "idle_download";
+      else if (mActive && d.callActive && clkActive) desired = hovered ? "hover_music_call_clock" : "idle_music_call_clock";
+      else if (mActive && d.callActive) desired = hovered ? "hover_music_call" : "idle_music_call";
+      else if (d.callActive && clkActive) desired = hovered ? "hover_call_clock" : "idle_call_clock";
       else if (d.callActive) desired = hovered ? "hover_call" : "idle_call";
       else if (mActive && clkActive) desired = hovered ? "hover_music_clock" : "idle_music_clock";
       else if (clkActive) desired = hovered ? "hover_clock" : "idle_clock";
@@ -1039,6 +1061,7 @@
       const f = Math.max(0, Math.min(1, clk.frac || 0));
       document.getElementById("clk-time").textContent = clk.formatted || "00:00";
       document.getElementById("mc-time").textContent = clk.formatted || "00:00";
+      document.getElementById("cc-time").textContent = clk.formatted || "00:00";
       const circ = 42.7;
       document.getElementById("clk-arc").setAttribute("stroke-dashoffset", String((1 - f) * circ));
       const ang = -Math.PI * 0.5 + 2 * Math.PI * f;
@@ -1728,10 +1751,12 @@
     document.getElementById("btn-open-hub").innerHTML = ICONS.hub;
     document.getElementById("btn-pin").innerHTML = ICONS.pin;
     document.getElementById("call-phone-svg").innerHTML = ICONS.phone;
+    document.getElementById("mc-call-phone").innerHTML = ICONS.phone;
     document.getElementById("bt-svg").innerHTML = ICONS.bt;
     document.getElementById("batt-icon").innerHTML = ICONS.battery;
     document.getElementById("clk-cancel-btn").innerHTML = ICONS.close;
     document.getElementById("mc-cancel-btn").innerHTML = ICONS.close;
+    document.getElementById("cc-cancel-btn").innerHTML = ICONS.close;
     document.getElementById("btn-td-dismiss").innerHTML = ICONS.close;
     document.getElementById("td-bell-svg").innerHTML = ICONS.bell;
     document.getElementById("shelf-svg").innerHTML = ICONS.folder;
@@ -1775,7 +1800,9 @@
     // Cancel timer buttons
     document.getElementById("clk-cancel-btn").onclick = (e) => { e.stopPropagation(); apiPost("/timer-stop"); };
     document.getElementById("mc-cancel-btn").onclick = (e) => { e.stopPropagation(); apiPost("/timer-stop"); };
+    document.getElementById("cc-cancel-btn").onclick = (e) => { e.stopPropagation(); apiPost("/timer-stop"); };
     document.getElementById("call-mute-btn").onclick = (e) => { e.stopPropagation(); ipc({ cmd: "toggle_mic_mute" }); };
+    document.getElementById("mc-call-mute-btn").onclick = (e) => { e.stopPropagation(); ipc({ cmd: "toggle_mic_mute" }); };
 
     // Dashboard cover click -> Lyrics, right-click -> Focus player
     const covWrap = document.getElementById("dash-cover-wrap");

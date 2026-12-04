@@ -133,12 +133,17 @@
           <span id="dl-detail" class="pill-sub">0 MB</span>
         </div>
 
-        <!-- Active Call Dual-Voice pill (idle + hover mute) -->
+        <!-- Active Call Dual-Voice pill (+ optional right-side Timer badge!) -->
         <div id="pill-call" class="pill-view hidden">
           <span id="call-phone-svg" class="pill-svg"></span>
           <span id="call-dur" class="pill-val green">0:00</span>
           <canvas id="call-vis" width="38" height="22"></canvas>
           <button id="call-mute-btn" class="mini-round-btn hidden" title="Toggle Mic Mute"></button>
+          <div id="call-clock-ext" class="music-clock-ext hidden">
+            <span class="ext-sep"></span>
+            <span id="cc-time" class="pill-val amber">05:00</span>
+            <button id="cc-cancel-btn" class="mini-round-btn danger hidden" title="Cancel Timer"></button>
+          </div>
         </div>
 
         <!-- Standalone Timer / Clock pill (idle + hover cancel) -->
@@ -172,6 +177,12 @@
             <div class="mini-prog-track"><div id="mini-prog-fill" class="mini-prog-fill"></div></div>
           </div>
           <canvas id="music-vis" width="36" height="20"></canvas>
+          <div id="music-call-ext" class="music-clock-ext hidden">
+            <span class="ext-sep"></span>
+            <span id="mc-call-phone" class="pill-svg green"></span>
+            <span id="mc-call-dur" class="pill-val green">0:00</span>
+            <button id="mc-call-mute-btn" class="mini-round-btn hidden" title="Toggle Mic Mute"></button>
+          </div>
           <div id="music-clock-ext" class="music-clock-ext hidden">
             <span class="ext-sep"></span>
             <span id="mc-time" class="pill-val amber">05:00</span>
