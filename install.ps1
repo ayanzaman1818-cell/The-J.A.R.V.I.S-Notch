@@ -1,5 +1,4 @@
-﻿#Requires -Version 5.1
-<#
+﻿<#
 .SYNOPSIS
     One-command installer for The J.A.R.V.I.S Notch (Windows 10/11).
 .DESCRIPTION
@@ -8,7 +7,7 @@
     Or double-click install.bat inside a cloned folder.
 #>
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $RepoOwner   = "ayanzaman1818-cell"
@@ -84,7 +83,7 @@ if ((Test-Path (Join-Path $ScriptDir "main.py")) -and (Test-Path (Join-Path $Scr
         if (Get-Command git -ErrorAction SilentlyContinue) {
             Write-Ok "Cloning repository via Git..."
             if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force }
-            & git clone --depth 1 "$RepoUrl.git" $InstallDir
+            & git clone --depth 1 --quiet "$RepoUrl.git" $InstallDir 2>&1 | Out-Null
         } else {
             Write-Ok "Downloading latest repository archive (no Git required)..."
             $tmpZip = Join-Path $env:TEMP "jarvis-notch-main.zip"
@@ -99,7 +98,7 @@ if ((Test-Path (Join-Path $ScriptDir "main.py")) -and (Test-Path (Join-Path $Scr
         }
     } elseif ((Test-Path (Join-Path $InstallDir ".git")) -and (Get-Command git -ErrorAction SilentlyContinue)) {
         Write-Ok "Updating existing Git installation..."
-        & git -C $InstallDir pull --ff-only 2>$null
+        & git -C $InstallDir pull --ff-only --quiet 2>&1 | Out-Null
     } else {
         Write-Ok "Updating existing installation from latest archive..."
         $tmpZip = Join-Path $env:TEMP "jarvis-notch-main.zip"
@@ -152,7 +151,7 @@ New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
 
 $Downloaded = $false
 try {
-    Invoke-WebRequest -Uri $ExeUrl -OutFile $NotchExe -UseBasicParsing -TimeoutSec 30
+    Invoke-WebRequest -Uri $ExeUrl -OutFile $NotchExe -UseBasicParsing -TimeoutSec 30 -ErrorAction Stop
     if ((Test-Path $NotchExe) -and ((Get-Item $NotchExe).Length -gt 100000)) {
         $kb = [math]::Round((Get-Item $NotchExe).Length / 1KB, 1)
         Write-Ok "Downloaded prebuilt jarvis-notch.exe ($kb KB) — no Rust compiler needed!"
