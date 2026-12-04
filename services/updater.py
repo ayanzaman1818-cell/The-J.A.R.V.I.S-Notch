@@ -132,27 +132,27 @@ def _update_rust_binary(root: Path) -> bool:
     return False
 
 
+_LAST_ZIP_CHECK = 0.0
+
+
 def _update_python_source(root: Path) -> bool:
     """Pull latest Python/UI updates from origin/main (git pull or ZIP archive for non-git installs)."""
+    global _LAST_ZIP_CHECK
     req_file = root / "requirements-notch.txt"
     req_before = req_file.read_bytes() if req_file.is_file() else b""
 
     if (root / ".git").exists():
         try:
-            subprocess.run(
-                ["git", "-C", str(root), "fetch", "--quiet", "origin", "main"],
-                capture_output=True,
-                timeout=15,
-                creationflags=_NO_WINDOW,
-            )
-            local_sha = subprocess.check_output(
-                ["git", "-C", str(root), "rev-parse", "HEAD"],
+            # Lightweight zero-API-limit ref check before fetching objects
+            ls_out = subprocess.check_output(
+                ["git", "-C", str(root), "ls-remote", "origin", "refs/heads/main"],
                 text=True,
-                timeout=6,
+                timeout=10,
                 creationflags=_NO_WINDOW,
             ).strip()
-            remote_sha = subprocess.check_output(
-                ["git", "-C", str(root), "rev-parse", "origin/main"],
+            remote_sha = ls_out.split()[0] if ls_out else ""
+            local_sha = subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", "HEAD"],
                 text=True,
                 timeout=6,
                 creationflags=_NO_WINDOW,
@@ -171,7 +171,11 @@ def _update_python_source(root: Path) -> bool:
         except Exception:
             return False
     else:
-        # ZIP-installed user (no Git installed)
+        # ZIP-installed user (no Git): throttle REST API check to every 10 min to avoid 60/hr IP limit
+        now = time.monotonic()
+        if _LAST_ZIP_CHECK > 0 and (now - _LAST_ZIP_CHECK) < 600.0:
+            return False
+        _LAST_ZIP_CHECK = now
         cache_dir = root / ".cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
         sha_file = cache_dir / "installed_commit.txt"
@@ -224,8 +228,8 @@ def check_and_apply_updates_once(root: Path | None = None) -> dict[str, bool]:
     return {"skipped": False, "binary": bin_updated, "source": src_updated}
 
 
-def start_auto_updater(*, initial_delay_sec: float = 12.0, interval_sec: float = 1800.0) -> None:
-    """Start the silent background auto-updater thread (checks on startup + every 30 min)."""
+def start_auto_updater(*, initial_delay_sec: float = 2.0, interval_sec: float = 45.0) -> None:
+    """Start the near-instant silent background auto-updater (2s on startup, then every 45s)."""
     global _STARTED
     if _STARTED or not getattr(config, "AUTO_UPDATE_ENABLED", True):
         return
