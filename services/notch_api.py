@@ -1411,13 +1411,19 @@ class _RustNotchRuntime:
             else (False if sc_mode == "off" else voiceos_svc.needs_screen_context(clean))
         )
         speak_out = bool(st.get("speak_reply", True))
-        reply = self.run_chat_sync(
-            clean,
-            with_screen=use_screen,
-            speak_reply=speak_out,
-            fast_voice=True,
-            force_cloud=True,
-        )
+        try:
+            reply = self.run_chat_sync(
+                clean,
+                with_screen=use_screen,
+                speak_reply=speak_out,
+                fast_voice=True,
+                force_cloud=True,
+            )
+        except Exception:
+            self._dictate_phase = "error"
+            self._dictate_preview = "Add Gemini key or open LM Studio"
+            self._dictate_done_until = time.time() + 2.4
+            return
         self._voice_last_text = reply
         self._voice_status = "Ready"
         voiceos_svc.append_voiceos_history(clean, mode="command", style="agent")

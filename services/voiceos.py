@@ -415,8 +415,86 @@ def _transcribe_local_whisper_sync(wav_bytes: bytes) -> str:
                 pass
 
 
+def _transcribe_windows_sapi_sync(wav_bytes: bytes) -> str:
+    """100% free, zero-API-key, offline Windows SAPI speech-to-text with command + dictation grammars."""
+    if os.name != "nt" or not wav_bytes:
+        return ""
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+            tf.write(wav_bytes)
+            tmp_path = tf.name
+
+        # Build concise command phrase list including top installed apps for high offline accuracy
+        base_cmds = [
+            "pause music", "pause", "resume", "play music", "next track", "next song", "skip",
+            "previous track", "previous song", "mute", "unmute", "volume up", "volume down",
+            "louder", "quieter", "brightness up", "brightness down", "brighter", "dimmer",
+            "take a screenshot", "screenshot", "lock my pc", "lock computer", "stop timer",
+            "cancel timer", "open dashboard", "open notch", "close notch", "open lyrics",
+            "open chat", "open voice", "set a timer for 1 minute", "set a timer for 2 minutes",
+            "set a timer for 5 minutes", "set a timer for 10 minutes", "set a timer for 15 minutes",
+            "set a timer for 25 minutes", "set a timer for 30 minutes",
+        ]
+        app_names = [
+            "spotify", "chrome", "discord", "whatsapp", "notepad", "calculator", "settings",
+            "terminal", "explorer", "downloads", "desktop", "youtube", "github", "gmail",
+            "chatgpt", "vs code", "steam", "edge", "firefox", "brave", "task manager",
+        ]
+        for a in app_names:
+            base_cmds.append(f"open {a}")
+            base_cmds.append(f"close {a}")
+            base_cmds.append(f"switch to {a}")
+        choices_ps = ",".join("'" + c.replace("'", "''") + "'" for c in base_cmds)
+        safe_wav = tmp_path.replace("'", "''")
+
+        ps_script = (
+            "Add-Type -AssemblyName System.Speech; "
+            "$recs = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers(); "
+            "if (-not $recs -or $recs.Count -eq 0) { exit 0 }; "
+            "$eng = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0]); "
+            "$gb = New-Object System.Speech.Recognition.GrammarBuilder; "
+            "$gb.Culture = $recs[0].Culture; "
+            f"$gb.Append((New-Object System.Speech.Recognition.Choices(@({choices_ps})))); "
+            "$gCmd = New-Object System.Speech.Recognition.Grammar($gb); "
+            "$gCmd.Priority = 100; "
+            "$eng.LoadGrammar($gCmd); "
+            "try { "
+            "$gDict = New-Object System.Speech.Recognition.DictationGrammar; "
+            "$gDict.Weight = 0.6; $eng.LoadGrammar($gDict) "
+            "} catch {}; "
+            f"$eng.SetInputToWaveFile('{safe_wav}'); "
+            "$parts = @(); "
+            "for ($i = 0; $i -lt 8; $i++) { "
+            "  try { $r = $eng.Recognize(); if (-not $r) { break }; if ($r.Text) { $parts += $r.Text } } catch { break } "
+            "}; "
+            "$eng.Dispose(); "
+            "Write-Output ($parts -join ' ')"
+        )
+        enc = base64.b64encode(ps_script.encode("utf-16le")).decode("ascii")
+        out = subprocess.check_output(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", enc],
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            timeout=12.0,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return (out or "").strip()
+    except Exception:
+        log.debug("Offline Windows SAPI STT failed", exc_info=True)
+        return ""
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
 async def transcribe_fast(wav_bytes: bytes) -> str:
-    """Ultra-fast speech-to-text for VoiceOS dictation: Groq Whisper Turbo -> local faster-whisper -> Gemini."""
+    """Ultra-fast speech-to-text: Groq Whisper -> Gemini Audio -> local faster-whisper -> offline Windows SAPI."""
     from services import voice as voice_svc
     import config
 
@@ -426,16 +504,24 @@ async def transcribe_fast(wav_bytes: bytes) -> str:
             if text:
                 return text
         except Exception as exc:
-            log.debug("Groq dictation STT failed (%s), trying local faster-whisper", type(exc).__name__)
+            log.debug("Groq dictation STT failed (%s), trying next backend", type(exc).__name__)
+
+    if config.GEMINI_API_KEY:
+        try:
+            text = await voice_svc._transcribe_with_gemini(wav_bytes, "audio/wav")
+            if text:
+                return text
+        except Exception as exc:
+            log.debug("Gemini dictation STT failed (%s), trying local STT", type(exc).__name__)
 
     try:
         text = await asyncio.to_thread(_transcribe_local_whisper_sync, wav_bytes)
         if text:
             return text
     except Exception as exc:
-        log.debug("Local faster-whisper failed (%s), falling back to Gemini", type(exc).__name__)
+        log.debug("Local faster-whisper unavailable (%s), using Windows offline SAPI", type(exc).__name__)
 
-    return await voice_svc.transcribe_audio(wav_bytes, filename="dictate.wav", mime_type="audio/wav")
+    return await asyncio.to_thread(_transcribe_windows_sapi_sync, wav_bytes)
 
 
 # ---------------------------------------------------------------------------

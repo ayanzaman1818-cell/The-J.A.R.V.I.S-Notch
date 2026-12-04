@@ -473,7 +473,9 @@ async def _transcribe_with_gemini(audio_bytes: bytes, mime_type: str) -> str:
     client = get_client()
     if client is None:
         raise RuntimeError("GEMINI_API_KEY is missing.")
-    model = config.LLM_FALLBACK_MODEL or config.LLM_FAST_MODEL
+    model = config.LLM_FALLBACK_MODEL or config.LLM_FAST_MODEL or "gemini-2.5-flash-lite"
+    if model.lower().startswith(("lmstudio:", "local:")):
+        model = "gemini-2.5-flash-lite"
     part = types.Part.from_bytes(data=audio_bytes, mime_type=mime_type)
     response = await asyncio.wait_for(
         client.aio.models.generate_content(
