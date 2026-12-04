@@ -331,6 +331,30 @@ def main() -> None:
     _terminate_stale_jarvis_instances()
     db.init()
     _start_hot_reload_watcher()
+    try:
+        from services.updater import start_auto_updater
+
+        start_auto_updater()
+    except Exception:
+        log.debug("Could not start background auto-updater", exc_info=True)
+    try:
+        from services.updater import start_auto_updater
+
+        start_auto_updater()
+    except Exception:
+        log.debug("Could not start background auto-updater", exc_info=True)
+    try:
+        from services.updater import start_auto_updater
+
+        start_auto_updater()
+    except Exception:
+        log.debug("Auto-updater could not start", exc_info=True)
+    try:
+        from services.auto_updater import start_auto_updater
+
+        start_auto_updater()
+    except Exception:
+        pass
 
     desktop_only = ("--desktop-only" in sys.argv) or (not config.TELEGRAM_TOKEN)
     if not desktop_only:

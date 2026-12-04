@@ -116,6 +116,9 @@ AUTO_STUDY_NOTIFY: bool = flag("AUTO_STUDY_NOTIFY", "false")
 
 # Desktop Companion Overlay & Computer-Use
 DESKTOP_OVERLAY_ENABLED: bool = flag("DESKTOP_OVERLAY_ENABLED", "true")
+AUTO_UPDATE_ENABLED: bool = flag("AUTO_UPDATE_ENABLED", "true")
+AUTO_UPDATE: bool = flag("AUTO_UPDATE", "true")
+AUTO_UPDATE_ENABLED: bool = flag("AUTO_UPDATE_ENABLED", "true")
 DESKTOP_OVERLAY_HOTKEY: str = env("DESKTOP_OVERLAY_HOTKEY", "ctrl+alt+space")
 DESKTOP_AUTO_SEE_DEFAULT: bool = flag("DESKTOP_AUTO_SEE_DEFAULT", "false")
 DESKTOP_VOICE_REPLY: bool = flag("DESKTOP_VOICE_REPLY", "false")
