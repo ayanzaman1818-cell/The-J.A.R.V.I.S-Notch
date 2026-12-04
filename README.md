@@ -74,11 +74,9 @@ We trained and fine-tuned our own dedicated local LLM specifically for **The J.A
 
 ## Requirements
 
-- **Windows 10 / 11** (Edge WebView2 Runtime — pre-installed on Windows 11, plus WASAPI & GSMTC)
-- **Python 3.12+** (JARVIS AI brain, Telegram bot, and local bridge)
-- **Rust MSVC toolchain** (`stable-x86_64-pc-windows-msvc` + Visual Studio C++ Build Tools, only needed to compile `jarvis-notch.exe`)
-- **Optional**: [LM Studio](https://lmstudio.ai/) running locally (`http://127.0.0.1:1234/v1`) with `JARVIS-Qwen-7B` and/or a **Google Gemini API key**
-- **Optional**: Telegram Bot token (for mobile companion control)
+- **Windows 10 / 11** (Edge WebView2 Runtime is pre-installed on Windows 11 — **that's it!** The 1-line installer automatically handles Python and downloads the prebuilt `jarvis-notch.exe`, so you do **not** need Rust, Git, or Visual Studio Build Tools.)
+- **Optional (AI Chat & Cloud Voice):** Free **Google Gemini** / **Groq** API key and/or [LM Studio](https://lmstudio.ai/) running locally (`http://127.0.0.1:1234/v1`) with `JARVIS-Qwen-7B`
+- **Optional (Mobile Control):** Telegram Bot token
 
 ---
 
