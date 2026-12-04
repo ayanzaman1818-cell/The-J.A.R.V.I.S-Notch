@@ -82,80 +82,51 @@ We trained and fine-tuned our own dedicated local LLM specifically for **The J.A
 
 ---
 
-## Quick Start
+## Quick Install (30 Seconds — Recommended)
 
-### 1. Clone the repository
+**No Rust, no Visual Studio Build Tools, no Git, and no Telegram bot required.**
+
+Open **PowerShell** on Windows 10/11 and paste this single line:
+
+```powershell
+irm https://raw.githubusercontent.com/ayanzaman1818-cell/The-J.A.R.V.I.S-Notch/main/install.ps1 | iex
+```
+
+*(Or download the repository ZIP and double-click **`install.bat`**.)*
+
+The installer automatically:
+1. Installs **Python 3.12** via `winget` if you don't have Python 3.11+ yet.
+2. Downloads the prebuilt **655 KB `jarvis-notch.exe`** from GitHub Releases (zero Rust/C++ compilation).
+3. Installs the lightweight ~20 MB core dependencies (`requirements-notch.txt`) into an isolated `.venv`.
+4. Walks you through a 15-second optional setup (your name, optional free Gemini/Groq API key or local LM Studio, and optional auto-start on Windows login).
+5. Creates a **The J.A.R.V.I.S Notch** Desktop shortcut and launches the Notch immediately!
+
+> **Standalone Desktop Mode:** Everything on the Notch (Music, Synced Lyrics, Smart Stack, Timer, Mirror, File Shelf, Clipboard, and offline `"JARVIS"` local app/PC commands) works immediately with **zero API keys** and **no Telegram bot**. Add a free Gemini/Groq key (or open LM Studio) for AI chat & Whisper voice commands, or add `TELEGRAM_BOT_TOKEN` in `.env` anytime for mobile control.
+
+---
+
+### Build from Source (Developers)
+
+Only needed if you want to modify the Rust host or compile `jarvis-notch.exe` yourself (requires `stable-x86_64-pc-windows-msvc` + Visual Studio C++ Build Tools):
 
 ```powershell
 git clone https://github.com/ayanzaman1818-cell/The-J.A.R.V.I.S-Notch.git
 cd The-J.A.R.V.I.S-Notch
-```
 
-### 2. Build the Native Rust GPU Notch & Core Engine
-
-```powershell
+# 1. Build the Native Rust GPU Notch & Core Engine (~655 KB)
 cargo +stable-x86_64-pc-windows-msvc build --release --manifest-path native\Cargo.toml -p jarvis_notch
-```
 
-This builds `native\target\release\jarvis-notch.exe` (~655 KB) with the entire embedded GPU UI and WASAPI Loopback DSP engine.
-
-### 3. Create a virtual environment & install Python dependencies
-
-```powershell
+# 2. Install slim Notch deps (or requirements.txt for optional Telegram/Twilio/Playwright)
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
+pip install -r requirements-notch.txt
 
-### 4. Configure `.env`
-
-```powershell
+# 3. Configure .env (optional — desktop mode works even without keys)
 Copy-Item .env.example .env
-```
 
-Edit `.env` with your preferred provider and optional integrations (never commit `.env`):
-
-```dotenv
-# Enable the Native Rust GPU Dynamic Island Notch
-DESKTOP_OVERLAY_ENABLED=true
-
-# Primary LLM (Custom JARVIS-Qwen-7B via LM Studio or Google Gemini)
-LLM_MODEL=lmstudio:jarvis-qwen-7b
-LLM_FALLBACK_MODEL=gemini-3.5-flash-lite
-LOCAL_LLM_BASE_URL=http://127.0.0.1:1234/v1
-LOCAL_LLM_MAX_TOKENS=384
-
-# Google Gemini (Cloud / Fallback + Automatic Vision Bridge)
-GEMINI_API_KEY=
-
-# Telegram Companion Bot (Optional)
-TELEGRAM_BOT_TOKEN=
-OWNER_ID=
-
-# Assistant Identity & Locale
-USER_NAME=Sir
-LOCATION=Dhaka
-TIMEZONE=Asia/Dhaka
-
-# Voice (Silent text replies by default)
-VOICE_CHAT_DEFAULT=false
-TTS_VOICE=en-GB-RyanNeural
-
-# Optional Integrations
-GROQ_API_KEY=
-COMPOSIO_API_KEY=
-```
-
-### 5. Run JARVIS
-
-```powershell
+# 4. Run JARVIS (hot-reloads both Python & Rust rebuilds automatically)
 py main.py
 ```
-
-`main.py` starts the JARVIS brain, launches the local HTTP state bridge (`127.0.0.1:18765`), and spawns `jarvis-notch.exe` via a lock-free shadow copy (`.cache/jarvis-notch-live.exe`) — so both Python edits AND `cargo build --release` rebuilds **hot-reload live automatically**!
-
-To launch silently in the background on Windows login, use [start_jarvis_hidden.vbs](start_jarvis_hidden.vbs).
 
 ---
 

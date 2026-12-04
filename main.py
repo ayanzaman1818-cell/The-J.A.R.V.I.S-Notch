@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import py_compile
@@ -10,11 +11,14 @@ import sys
 import threading
 import time
 from pathlib import Path
-from telegram.ext import Application
+from typing import TYPE_CHECKING, Any
 
 import config
 from database.repository import db
-from services.telegram import TelegramService, build_telegram_app
+
+if TYPE_CHECKING:
+    from services.telegram import TelegramService
+    from telegram.ext import Application
 
 log = config.setup_logging()
 _HOT_RELOAD_TRIGGERED = False
@@ -195,8 +199,10 @@ async def post_shutdown(app: Application) -> None:
     db.audit("shutdown", "Jarvis stopped")
 
 
-def create_service() -> TelegramService:
+def create_service() -> Any:
     """Instantiate the TelegramService and wire available subsystems."""
+    from services.telegram import TelegramService
+
     respond_fn = None
     reset_fn = None
     briefing_fn = None
@@ -283,13 +289,61 @@ def _terminate_stale_jarvis_instances() -> None:
         pass
 
 
-def main() -> None:
-    if not config.TELEGRAM_TOKEN or not config.GEMINI_API_KEY:
-        raise SystemExit("Set TELEGRAM_BOT_TOKEN and GEMINI_API_KEY in .env.")
+def _run_desktop_only_mode() -> None:
+    """Run The J.A.R.V.I.S Notch standalone without requiring a Telegram bot token or cloud API keys."""
+    from services.notch_api import start_rust_notch, stop_rust_notch
 
+    async def _runner() -> None:
+        loop = asyncio.get_running_loop()
+        db.audit("startup", "Jarvis Desktop Notch started (standalone mode)")
+        ok = start_rust_notch(
+            owner_id=config.OWNER_ID or 1,
+            bot=None,
+            job_queue=None,
+            async_loop=loop,
+        )
+        if not ok:
+            log.warning("Could not start Native Rust Notch.")
+        log.info(
+            "J.A.R.V.I.S Desktop Notch is live! (Standalone desktop mode — add TELEGRAM_BOT_TOKEN in .env anytime for mobile control)"
+        )
+        stop_ev = asyncio.Event()
+        try:
+            await stop_ev.wait()
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            pass
+
+    try:
+        asyncio.run(_runner())
+    except KeyboardInterrupt:
+        log.info("Ctrl+C received, shutting down JARVIS...")
+    finally:
+        try:
+            stop_rust_notch()
+        except Exception:
+            pass
+        db.audit("shutdown", "Jarvis stopped")
+        logging.shutdown()
+        os._exit(0)
+
+
+def main() -> None:
     _terminate_stale_jarvis_instances()
     db.init()
     _start_hot_reload_watcher()
+
+    desktop_only = ("--desktop-only" in sys.argv) or (not config.TELEGRAM_TOKEN)
+    if not desktop_only:
+        try:
+            from services.telegram import build_telegram_app
+        except ImportError:
+            log.info("python-telegram-bot not installed — launching in standalone Desktop Notch mode.")
+            desktop_only = True
+
+    if desktop_only:
+        _run_desktop_only_mode()
+        return
+
     service = create_service()
     app = build_telegram_app(
         service,
@@ -311,9 +365,6 @@ def main() -> None:
         except Exception:
             pass
         logging.shutdown()
-        # Ensure C++/Win32 hook threads (PySide6, pynput, ThreadPoolExecutor) never hang the shell prompt
-        import os
-
         os._exit(0)
 
 
