@@ -1920,7 +1920,7 @@
     document.getElementById("td-bell-svg").innerHTML = ICONS.bell;
     document.getElementById("shelf-svg").innerHTML = ICONS.folder;
     document.getElementById("ask-spark-svg").innerHTML = ICONS.sparkles;
-    document.querySelectorAll(".nav-icon-btn[data-nav]").forEach((b) => (b.innerHTML = ICONS.close));
+    document.querySelectorAll('.nav-icon-btn[data-nav="idle"]').forEach((b) => (b.innerHTML = ICONS.close));
     document.querySelectorAll("[data-ico]").forEach((el) => {
       const svg = ICONS[el.dataset.ico];
       if (svg) el.innerHTML = svg;
