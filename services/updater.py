@@ -29,7 +29,7 @@ log = logging.getLogger("jarvis.updater")
 REPO_OWNER = "ayanzaman1818-cell"
 REPO_NAME = "The-J.A.R.V.I.S-Notch"
 _UA = "JARVIS-Notch-Updater/2.1"
-_RELEASES_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
+_LATEST_RELEASE_WEB = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest"
 _COMMIT_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/commits/main"
 _ZIP_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/archive/refs/heads/main.zip"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -96,6 +96,19 @@ def _sync_requirements(root: Path) -> None:
         log.debug("Auto-updater pip sync failed", exc_info=True)
 
 
+def _latest_release_tag(timeout: float = 10.0) -> str:
+    """Resolve the newest GitHub Release tag via /releases/latest redirect (zero REST API rate limits!)."""
+    try:
+        req = urllib.request.Request(_LATEST_RELEASE_WEB, headers={"User-Agent": _UA}, method="HEAD")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            final_url = str(resp.geturl() or "")
+        if "/releases/tag/" in final_url:
+            return final_url.rsplit("/releases/tag/", 1)[-1].strip().strip("/")
+    except Exception:
+        pass
+    return ""
+
+
 def _update_rust_binary(root: Path) -> bool:
     """Download newer prebuilt jarvis-notch.exe from GitHub Releases if available."""
     if os.name != "nt":
@@ -105,23 +118,11 @@ def _update_rust_binary(root: Path) -> bool:
     tag_file = cache_dir / "installed_release.txt"
     cur_tag = tag_file.read_text(encoding="utf-8", errors="ignore").strip() if tag_file.is_file() else ""
 
-    try:
-        rel = _http_json(_RELEASES_API, timeout=10.0)
-    except Exception:
-        return False
-
-    latest_tag = str(rel.get("tag_name") or "").strip()
+    latest_tag = _latest_release_tag(timeout=10.0)
     if not latest_tag or latest_tag == cur_tag:
         return False
 
-    exe_url = ""
-    for asset in rel.get("assets") or []:
-        if str(asset.get("name") or "").lower() == "jarvis-notch.exe":
-            exe_url = str(asset.get("browser_download_url") or "")
-            break
-    if not exe_url:
-        return False
-
+    exe_url = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/download/{latest_tag}/jarvis-notch.exe"
     target = root / "native" / "target" / "release" / "jarvis-notch.exe"
     log.info("Auto-updater: downloading jarvis-notch.exe (%s)...", latest_tag)
     if _http_download(exe_url, target, timeout=45.0):
