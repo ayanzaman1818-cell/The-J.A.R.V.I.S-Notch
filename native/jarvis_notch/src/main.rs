@@ -35,7 +35,7 @@ use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::platform::windows::WindowBuilderExtWindows;
 use tao::window::WindowBuilder;
-use windows_sys::Win32::Foundation::{HWND, POINT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMSBT_NONE, DWMWCP_DONOTROUND, DWMWA_BORDER_COLOR,
     DWMWA_COLOR_NONE, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_SYSTEMBACKDROP_TYPE,
@@ -49,10 +49,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT, VK_SPACE, VK_Z,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow,
+    CallWindowProcW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow,
     SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
-    HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
-    SW_SHOWNOACTIVATE, WDA_NONE, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    GWLP_WNDPROC, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE,
+    SW_SHOWNOACTIVATE, WDA_NONE, WM_ERASEBKGND, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT,
+    WNDPROC, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     WS_VISIBLE,
 };
@@ -172,6 +173,32 @@ fn apply_overlay_styles(hwnd: HWND, ignore_cursor: bool) {
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
+    }
+}
+
+static ORIG_WNDPROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Subclass WndProc that permanently blocks DefWindowProcW from painting a 31px white Win32
+/// non-client caption bar across the 920px transparent overlay when focus/activation changes.
+unsafe extern "system" fn notch_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_NCCALCSIZE if wparam != 0 => return 0,
+        WM_NCPAINT => return 0,
+        WM_ERASEBKGND => return 1,
+        WM_NCACTIVATE => return 1,
+        _ => {}
+    }
+    let prev = ORIG_WNDPROC.load(Ordering::Relaxed);
+    if prev != 0 {
+        let orig: WNDPROC = Some(std::mem::transmute(prev));
+        CallWindowProcW(orig, hwnd, msg, wparam, lparam)
+    } else {
+        0
     }
 }
 
@@ -321,6 +348,9 @@ fn main() {
                 SWP_NOACTIVATE | SWP_FRAMECHANGED,
             );
             clear_wacos_backdrop(hwnd);
+            // Install WndProc subclass LAST so DefWindowProcW can never paint a white caption strip on focus/blur
+            let prev_proc = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, notch_wndproc as *const () as isize);
+            ORIG_WNDPROC.store(prev_proc, Ordering::Relaxed);
         }
         h
     };
