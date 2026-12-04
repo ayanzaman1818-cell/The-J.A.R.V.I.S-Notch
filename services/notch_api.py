@@ -839,7 +839,7 @@ class _RustNotchRuntime:
             return self._event_label
         self._event_ts = now
         try:
-            tasks = db.list_tasks(done=False, user_id=self.owner_id)
+            tasks = db.list_tasks(status="open", user_id=self.owner_id)
             if tasks:
                 self._event_label = f"Task: {str(tasks[0].get('title') or '')[:42]}"
                 return self._event_label
@@ -1026,7 +1026,7 @@ class _RustNotchRuntime:
         audio_devs = get_cached_audio_output_devices() or []
         net_info = self._network.poll()
         try:
-            raw_tasks = db.list_tasks(done=False, user_id=self.owner_id) or []
+            raw_tasks = db.list_tasks(status="open", user_id=self.owner_id) or []
             pending_tasks = [
                 {"id": int(t.get("id", 0)), "title": str(t.get("title") or "")[:60]}
                 for t in raw_tasks[:4]
