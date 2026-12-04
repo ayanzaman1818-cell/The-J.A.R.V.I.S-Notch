@@ -116,13 +116,11 @@ def _start_hot_reload_watcher() -> None:
 
 
 async def post_init(app: Application) -> None:
-    """Initialize database schema, register bot commands, launch desktop overlay if enabled, and notify owner."""
+    """Initialize database schema, launch desktop overlay immediately, register bot commands, and notify owner."""
     db.init()
     db.audit("startup", "Jarvis started")
-    await app.bot.set_my_commands(TelegramService.bot_commands())
     if config.DESKTOP_OVERLAY_ENABLED:
         try:
-            import asyncio
             from services.notch_api import start_rust_notch
 
             start_rust_notch(
@@ -133,6 +131,13 @@ async def post_init(app: Application) -> None:
             )
         except Exception:
             log.warning("Could not start Native Rust Notch", exc_info=True)
+
+    try:
+        from services.telegram import TelegramService
+
+        await app.bot.set_my_commands(TelegramService.bot_commands())
+    except Exception:
+        log.warning("Could not register Telegram bot commands", exc_info=True)
 
     if config.TWILIO_WEBHOOK_ENABLED:
         try:
@@ -381,6 +386,9 @@ def main() -> None:
         app.run_polling(bootstrap_retries=-1)
     except KeyboardInterrupt:
         log.info("Ctrl+C received, shutting down JARVIS...")
+    except Exception:
+        log.exception("Fatal error in JARVIS Telegram polling loop")
+        raise
     finally:
         try:
             from services.notch_api import stop_rust_notch
