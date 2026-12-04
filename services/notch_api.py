@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import config
-from database import repository as db
+from database.repository import db
 from tools.base import ToolContext
 
 log = logging.getLogger("jarvis.notch_api")
@@ -846,7 +846,7 @@ class _RustNotchRuntime:
         except Exception:
             pass
         try:
-            rems = db.list_reminders(user_id=self.owner_id)
+            rems = db.upcoming_reminders(user_id=self.owner_id)
             if rems:
                 self._event_label = f"Reminder: {str(rems[0].get('text') or '')[:38]}"
                 return self._event_label
