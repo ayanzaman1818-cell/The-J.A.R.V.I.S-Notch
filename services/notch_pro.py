@@ -478,6 +478,7 @@ class _QRDropManager:
         self._server: http.server.ThreadingHTTPServer | None = None
         self._port = 0
         self._tokens: dict[str, tuple[Path, float]] = {}
+        self._recv_tokens: dict[str, tuple[float, Callable[[str, str], None] | None]] = {}
 
     @staticmethod
     def _lan_ip() -> str:
@@ -550,8 +551,68 @@ class _QRDropManager:
                 pass
 
             def do_GET(self) -> None:
-                parts = [p for p in self.path.split("?")[0].split("/") if p]
-                if len(parts) < 2 or parts[0] != "d":
+                raw_path = self.path.split("?")[0]
+                parts = [p for p in raw_path.split("/") if p]
+                if len(parts) < 2:
+                    self.send_error(404)
+                    return
+
+                # Two-Way AirDrop: Phone / iPad -> PC Upload & Link Paste Page (/u/<tok>)
+                if parts[0] == "u":
+                    tok = parts[1]
+                    now = time.time()
+                    with mgr._lock:
+                        rentry = mgr._recv_tokens.get(tok)
+                        for k in [k for k, (exp, _) in mgr._recv_tokens.items() if exp < now]:
+                            mgr._recv_tokens.pop(k, None)
+                    if not rentry or rentry[0] < now:
+                        self.send_error(410, "Receive link expired")
+                        return
+                    page_html = (
+                        "<!doctype html><html><head><meta charset='utf-8'>"
+                        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                        "<title>Send to PC — J.A.R.V.I.S AirDrop</title>"
+                        "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+                        "background:#050507;color:#fff;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:20px;box-sizing:border-box}"
+                        ".card{width:100%;max-width:370px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);"
+                        "border-radius:24px;padding:24px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.6)}"
+                        ".pill{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;"
+                        "color:#30d158;background:rgba(48,209,88,.14);border:1px solid rgba(48,209,88,.28);padding:4px 10px;border-radius:99px}"
+                        "h1{font-size:19px;margin:14px 0 6px}p{font-size:13px;color:rgba(255,255,255,.6);margin:0 0 18px}"
+                        ".btn{display:block;width:100%;padding:14px;border-radius:14px;background:#0a84ff;color:#fff;border:none;"
+                        "font-size:15px;font-weight:700;cursor:pointer;box-sizing:border-box;margin-bottom:10px}"
+                        ".btn.green{background:#30d158;color:#050507}"
+                        "textarea{width:100%;min-height:66px;border-radius:12px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.14);"
+                        "color:#fff;padding:10px;font-size:14px;box-sizing:border-box;margin-bottom:10px;font-family:inherit}"
+                        ".sep{height:1px;background:rgba(255,255,255,.1);margin:14px 0}"
+                        "#st{font-size:13px;color:#30d158;font-weight:600;min-height:20px;margin-top:6px}</style></head>"
+                        "<body><div class='card'><span class='pill'>J.A.R.V.I.S AirDrop</span>"
+                        "<h1>Send to Your PC</h1><p>Photos, files, or links arrive instantly over Wi-Fi</p>"
+                        "<input id='fi' type='file' multiple style='display:none' />"
+                        "<button class='btn' onclick='document.getElementById(\"fi\").click()'>Choose Photos or Files</button>"
+                        "<div class='sep'></div>"
+                        "<textarea id='tx' placeholder='Paste a link or text to send to PC clipboard...'></textarea>"
+                        "<button class='btn green' onclick='sendTxt()'>Send Text to PC Clipboard</button>"
+                        "<div id='st'></div></div><script>"
+                        f"const TOK='{tok}';const st=document.getElementById('st');"
+                        "document.getElementById('fi').onchange=async(e)=>{const files=[...e.target.files];if(!files.length)return;"
+                        "for(const f of files){st.textContent='Sending '+f.name+'...';"
+                        "const r=await fetch('/u/'+TOK+'/upload?name='+encodeURIComponent(f.name),{method:'POST',body:f});"
+                        "if(!r.ok){st.textContent='Upload failed';return;}}"
+                        "st.textContent='Sent '+files.length+' file(s) to PC!';};"
+                        "async function sendTxt(){const v=document.getElementById('tx').value.trim();if(!v)return;"
+                        "st.textContent='Sending...';const r=await fetch('/u/'+TOK+'/text',{method:'POST',body:v});"
+                        "if(r.ok){document.getElementById('tx').value='';st.textContent='Copied to PC clipboard!';}else{st.textContent='Failed';}}"
+                        "</script></body></html>"
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(page_html)))
+                    self.end_headers()
+                    self.wfile.write(page_html)
+                    return
+
+                if parts[0] != "d":
                     self.send_error(404)
                     return
                 tok = parts[1]
@@ -620,6 +681,70 @@ class _QRDropManager:
                 except Exception:
                     pass
 
+            def do_POST(self) -> None:
+                parsed = urllib.parse.urlsplit(self.path)
+                parts = [p for p in parsed.path.split("/") if p]
+                if len(parts) < 3 or parts[0] != "u":
+                    self.send_error(404)
+                    return
+                tok, kind = parts[1], parts[2]
+                now = time.time()
+                with mgr._lock:
+                    rentry = mgr._recv_tokens.get(tok)
+                if not rentry or rentry[0] < now:
+                    self.send_error(410, "Link expired")
+                    return
+                cb = rentry[1]
+                clen = int(self.headers.get("Content-Length", "0") or "0")
+                if clen <= 0 or clen > 250 * 1024 * 1024:
+                    self.send_error(413, "Invalid size")
+                    return
+
+                if kind == "text":
+                    raw = self.rfile.read(min(clen, 65536)).decode("utf-8", errors="ignore").strip()
+                    if raw and cb:
+                        try:
+                            cb("text", raw)
+                        except Exception:
+                            pass
+                    self.send_response(200)
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"OK")
+                    return
+
+                if kind == "upload":
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    raw_name = (qs.get("name") or ["upload.bin"])[0]
+                    safe_base = re.sub(r'[<>:"/\\|?*]+', "_", Path(raw_name).name).strip() or "upload.bin"
+                    drop_dir = Path.home() / "Downloads" / "JARVIS Drop"
+                    drop_dir.mkdir(parents=True, exist_ok=True)
+                    dest = drop_dir / safe_base
+                    idx = 1
+                    while dest.exists():
+                        dest = drop_dir / f"{Path(safe_base).stem}_{idx}{Path(safe_base).suffix}"
+                        idx += 1
+                    rem = clen
+                    with open(dest, "wb") as out_f:
+                        while rem > 0:
+                            chunk = self.rfile.read(min(65536, rem))
+                            if not chunk:
+                                break
+                            out_f.write(chunk)
+                            rem -= len(chunk)
+                    if cb:
+                        try:
+                            cb("file", str(dest))
+                        except Exception:
+                            pass
+                    self.send_response(200)
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"OK")
+                    return
+
+                self.send_error(404)
+
         srv = http.server.ThreadingHTTPServer(("0.0.0.0", 0), _DropHandler)
         self._server = srv
         self._port = int(srv.server_address[1])
@@ -647,11 +772,36 @@ class _QRDropManager:
         }
 
 
+    def create_receive_session(
+        self,
+        *,
+        on_received: Callable[[str, str], None] | None = None,
+        ttl_sec: int = 600,
+    ) -> dict[str, Any]:
+        with self._lock:
+            port = self._ensure_server()
+            tok = secrets.token_urlsafe(6).replace("-", "a").replace("_", "b")[:8]
+            self._recv_tokens[tok] = (time.time() + ttl_sec, on_received)
+        ip = self._lan_ip()
+        url = f"http://{ip}:{port}/u/{tok}"
+        svg = render_qr_svg(url, px=116)
+        return {
+            "ok": True,
+            "url": url,
+            "svg": svg,
+            "expires_min": ttl_sec // 60,
+        }
+
+
 _QR_DROP = _QRDropManager()
 
 
 def create_qr_drop(file_path: str) -> dict[str, Any]:
     return _QR_DROP.share_file(file_path)
+
+
+def create_receive_qr(on_received: Callable[[str, str], None] | None = None) -> dict[str, Any]:
+    return _QR_DROP.create_receive_session(on_received=on_received)
 
 
 def run_file_action(file_path: str, action: str) -> dict[str, Any]:
@@ -784,9 +934,18 @@ def _parse_toast_xml(raw_payload: Any) -> tuple[str, str]:
 class WindowsNotificationWatcher:
     """Polls Windows 10/11 wpndatabase.db read-only to mirror real app toasts into the Notch."""
 
-    def __init__(self, on_toast: Callable[[str, str, str], None], *, is_enabled: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        on_toast: Callable[[str, str, str], None],
+        *,
+        is_enabled: Callable[[], bool],
+        on_otp: Callable[[str, str], None] | None = None,
+        on_incoming_call: Callable[[dict[str, Any]], None] | None = None,
+    ) -> None:
         self._on_toast = on_toast
         self._is_enabled = is_enabled
+        self._on_otp = on_otp
+        self._on_incoming_call = on_incoming_call
         self._stop = threading.Event()
         self._last_id: int = 0
         self._db_path = (
@@ -845,6 +1004,27 @@ class WindowsNotificationWatcher:
                     if not title and not body:
                         continue
                     src = _friendly_notif_source(str(primary_id or ""))
+                    xml_str = payload.decode("utf-8", errors="ignore") if isinstance(payload, bytes) else str(payload or "")
+
+                    # 1. Incoming Call Takeover (Discord, WhatsApp, Telegram, Teams, Phone Link...)
+                    if self._on_incoming_call is not None:
+                        from services.live_activities import detect_incoming_call
+
+                        call_info = detect_incoming_call(title, body, src, xml_str)
+                        if call_info is not None:
+                            self._on_incoming_call(call_info)
+                            continue
+
+                    # 2. 1-Click 2FA / OTP Code Extractor
+                    if self._on_otp is not None:
+                        from services.live_activities import extract_otp_code
+
+                        otp = extract_otp_code(title, body)
+                        if otp:
+                            self._on_otp(otp, src)
+                            continue
+
+                    # 3. Standard Live Notification Toast
                     self._on_toast(title or src, body or title, src)
             except Exception:
                 pass

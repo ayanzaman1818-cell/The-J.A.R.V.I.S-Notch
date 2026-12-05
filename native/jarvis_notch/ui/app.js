@@ -11,6 +11,8 @@
     hover: [132, 16],
     idle_dictate: [256, 30],
     idle_done: [68, 30],
+    idle_otp: [256, 30],
+    idle_activity: [268, 28],
     idle_privacy: [122, 18],
     idle_lock: [134, 24],
     idle_color: [172, 26],
@@ -47,10 +49,11 @@
     voice: [544, 308],
     spotlight: [548, 316],
     settings: [576, 362],
+    incoming_call: [376, 66],
   };
 
   const EXPANDED = new Set([
-    "dashboard", "tools", "lyrics", "chat", "voice", "suggestions", "toast", "timer_done", "spotlight", "settings",
+    "dashboard", "tools", "lyrics", "chat", "voice", "suggestions", "toast", "timer_done", "spotlight", "settings", "incoming_call",
   ]);
 
   // Pure inline vector SVG icons — ZERO Windows emojis!
@@ -104,6 +107,8 @@
     bell: `<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="#ff9f0a" stroke-width="1.8" stroke-linecap="round"><path d="M10 2.5a5 5 0 0 0-5 5v3.2L3.5 13v1h13v-1L15 10.7V7.5a5 5 0 0 0-5-5Z"/><path d="M8.2 16a2 2 0 0 0 3.6 0"/></svg>`,
     search: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="7.2" cy="7.2" r="4.8"/><path d="M10.8 10.8l3 3"/></svg>`,
     gear: `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>`,
+    phoneUp: `<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3.6 2.2c.5-.3 1.2-.2 1.6.3l1.4 1.8c.3.5.3 1.1-.1 1.5l-.8.9c.7 1.3 1.8 2.4 3.1 3.1l.9-.8c.4-.4 1-.4 1.5-.1l1.8 1.4c.5.4.6 1.1.3 1.6-.6 1-1.7 1.6-2.9 1.4C6.5 12.6 3.4 9.5 2.7 5.6c-.2-1.2.4-2.3 1.4-2.9Z"/></svg>`,
+    phoneDown: `<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M21.4 14.7c-1.8-1.5-5.2-2.7-9.4-2.7s-7.6 1.2-9.4 2.7c-.7.6-.8 1.6-.2 2.3l1.3 1.5c.6.7 1.6.8 2.3.2l2.1-1.6c.4-.3.6-.8.6-1.3v-1.3c1-.2 2.1-.3 3.3-.3s2.3.1 3.3.3v1.3c0 .5.2 1 .6 1.3l2.1 1.6c.7.6 1.7.5 2.3-.2l1.3-1.5c.6-.7.5-1.7-.2-2.3Z"/></svg>`,
     folder: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="1.7" stroke-linecap="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>`,
     spotify: `<svg width="14" height="14" viewBox="0 0 24 24" fill="#1ed760"><circle cx="12" cy="12" r="11"/><path d="M7 9.8c3.6-1 7.6-.8 10.5.7M7.7 13.1c2.9-.8 6.2-.6 8.6.6M8.3 16.2c2.3-.6 4.9-.5 6.8.5" fill="none" stroke="#07080b" stroke-width="2" stroke-linecap="round"/></svg>`,
     apple_music: `<svg width="14" height="14" viewBox="0 0 24 24" fill="#fc3c44"><rect width="24" height="24" rx="6"/><path d="M16 7v7.5a2 2 0 1 1-1.5-1.9V9.3l-5 1.1v5.6a2 2 0 1 1-1.5-1.9V8.5L16 7Z" fill="#fff"/></svg>`,
@@ -161,6 +166,9 @@
   let lastCoverSeq = 0;
   let lastToastSeq = 0;
   let lastUiCmdSeq = 0;
+  let lastIncomingSeq = 0;
+  let lastAirdropSeq = 0;
+  let liveActIdx = 0;
   let lastVol = -1, lastMuted = null;
   let callStartTs = 0;
 
@@ -368,6 +376,7 @@
         timer_done: "page-timer-done",
         spotlight: "page-spotlight",
         settings: "page-settings",
+        incoming_call: "page-incoming-call",
       };
       const targetId = map[state];
       document.querySelectorAll(".page").forEach((el) => {
@@ -405,6 +414,8 @@
         state === "hover" ? "pill-hover" :
         state === "idle_dictate" ? "pill-dictate" :
         state === "idle_done" ? "pill-done" :
+        state === "idle_otp" ? "pill-otp" :
+        state === "idle_activity" ? "pill-activity" :
         state === "idle_privacy" ? "pill-privacy" :
         state === "idle_hud" ? "pill-hud" :
         state === "idle_lock" ? "pill-lock" :
@@ -905,6 +916,9 @@
       const dictBe = be && be.dictate;
       const dictShow = Boolean(dictLocalActive || (dictBe && dictBe.active));
       let desired = "idle";
+      const otpBe = be && be.otp;
+      const liveActs = (be && Array.isArray(be.live_activities)) ? be.live_activities : [];
+
       if (dictShow) {
         const ph = (dictBe && dictBe.active && dictBe.phase) ? dictBe.phase : dictLocalPhase;
         const md = (dictBe && dictBe.active && dictBe.mode) ? dictBe.mode : dictLocalMode;
@@ -928,6 +942,14 @@
             }
           }
         }
+      } else if (otpBe && otpBe.active && otpBe.code) {
+        desired = "idle_otp";
+        const codeStr = String(otpBe.code);
+        const fmtCode = codeStr.length === 6 ? `${codeStr.slice(0, 3)} ${codeStr.slice(3)}` : codeStr;
+        const srcEl = document.getElementById("otp-src");
+        const codeEl = document.getElementById("otp-code");
+        if (srcEl) srcEl.textContent = otpBe.source || "Code";
+        if (codeEl) codeEl.textContent = fmtCode;
       } else if (nowMs < hudUntil) {
         desired = "idle_hud";
         document.getElementById("hud-icon").innerHTML = hudKind === "bright" ? ICONS.sun : ICONS[volumeIconTier(hudPct, hudMuted)];
@@ -952,6 +974,27 @@
       else if (nowMs < netUntil) desired = "idle_net";
       else if (nowMs < battUntil) desired = "idle_battery";
       else if (dlActive) desired = "idle_download";
+      else if (liveActs.length > 0 && !d.callActive && !mActive && !clkActive) {
+        desired = "idle_activity";
+        const act = liveActs[((liveActIdx % liveActs.length) + liveActs.length) % liveActs.length];
+        const laDot = document.getElementById("la-dot");
+        const laL = document.getElementById("la-left");
+        const laR = document.getElementById("la-right");
+        const laTr = document.getElementById("la-prog-track");
+        const laFl = document.getElementById("la-prog-fill");
+        const col = act.color || "#38bdf8";
+        if (laDot) laDot.style.background = col;
+        if (laL) laL.textContent = act.left_text || act.app || "Live";
+        if (laR) { laR.textContent = act.right_text || ""; laR.style.color = col; }
+        if (laTr && laFl) {
+          const hasP = typeof act.progress === "number";
+          laTr.classList.toggle("hidden", !hasP);
+          if (hasP) {
+            laFl.style.width = `${Math.max(0, Math.min(100, act.progress * 100)).toFixed(1)}%`;
+            laFl.style.background = col;
+          }
+        }
+      }
       else if (mActive && d.callActive && clkActive) desired = hovered ? "hover_music_call_clock" : "idle_music_call_clock";
       else if (mActive && d.callActive) desired = hovered ? "hover_music_call" : "idle_music_call";
       else if (d.callActive && clkActive) desired = hovered ? "hover_call_clock" : "idle_call_clock";
@@ -1251,6 +1294,33 @@
           : 'Say "Hey JARVIS" or hold Right Alt';
       }
       renderVoiceOSHistory(be.voiceos.history || []);
+    }
+
+    // Incoming Call Takeover (iPhone Dynamic Island style: caller name + grey 'incoming call' + Decline/Answer)
+    const ic = be.incoming_call;
+    if (ic && ic.active && ic.seq && ic.seq !== lastIncomingSeq) {
+      lastIncomingSeq = ic.seq;
+      const caller = String(ic.caller || "Unknown");
+      const av = document.getElementById("ic-avatar");
+      const nm = document.getElementById("ic-caller");
+      const sb = document.getElementById("ic-sub");
+      if (av) av.textContent = caller.slice(0, 1).toUpperCase();
+      if (nm) nm.textContent = caller;
+      if (sb) sb.textContent = ic.subtitle || "incoming call";
+      setState("incoming_call", 380);
+    } else if (state === "incoming_call" && ic && !ic.active) {
+      setState("idle", 340);
+    }
+
+    // Two-Way AirDrop: auto-park files uploaded from Phone / iPad straight into File Shelf
+    if (be.airdrop_seq && be.airdrop_seq !== lastAirdropSeq) {
+      lastAirdropSeq = be.airdrop_seq;
+      for (const fp of (be.airdrop_files || [])) {
+        if (fp && !parkedFiles.includes(fp)) parkedFiles.unshift(fp);
+      }
+      parkedFiles = parkedFiles.slice(0, 12);
+      renderShelf();
+      showShelfToast("Received from Phone/iPad!");
     }
 
     // Live Notification Toast (with app color badge + contextual JARVIS reply!)
@@ -1918,6 +1988,10 @@
     document.getElementById("cc-cancel-btn").innerHTML = ICONS.close;
     document.getElementById("btn-td-dismiss").innerHTML = ICONS.close;
     document.getElementById("td-bell-svg").innerHTML = ICONS.bell;
+    const icDec = document.getElementById("btn-ic-decline");
+    const icAns = document.getElementById("btn-ic-answer");
+    if (icDec) icDec.innerHTML = ICONS.phoneDown;
+    if (icAns) icAns.innerHTML = ICONS.phoneUp;
     document.getElementById("shelf-svg").innerHTML = ICONS.folder;
     document.getElementById("ask-spark-svg").innerHTML = ICONS.sparkles;
     document.querySelectorAll('.nav-icon-btn[data-nav="idle"]').forEach((b) => (b.innerHTML = ICONS.close));
@@ -2303,6 +2377,70 @@
       }
     };
     document.getElementById("btn-toast-dismiss").onclick = () => setState("idle", 300);
+
+    // Incoming Call Takeover (Decline / Answer)
+    const icDecBtn = document.getElementById("btn-ic-decline");
+    if (icDecBtn) {
+      icDecBtn.onclick = () => {
+        setState("idle", 300);
+        apiPost("/incoming-call-action", { action: "decline" }).then(pollBackend);
+      };
+    }
+    const icAnsBtn = document.getElementById("btn-ic-answer");
+    if (icAnsBtn) {
+      icAnsBtn.onclick = () => {
+        setState("idle", 300);
+        apiPost("/incoming-call-action", { action: "answer" }).then(pollBackend);
+      };
+    }
+
+    // 1-Click OTP Copy Pill
+    const otpBtn = document.getElementById("otp-copy-btn");
+    if (otpBtn) {
+      otpBtn.onclick = (e) => {
+        e.stopPropagation();
+        apiPost("/otp-copy", {}).then(pollBackend);
+      };
+    }
+
+    // Universal Live Activity Pill (scroll wheel cycles active items, click opens click_url)
+    const laPill = document.getElementById("pill-activity");
+    if (laPill) {
+      laPill.addEventListener("wheel", (e) => {
+        const list = (be && Array.isArray(be.live_activities)) ? be.live_activities : [];
+        if (list.length > 1) {
+          e.preventDefault();
+          e.stopPropagation();
+          liveActIdx = (liveActIdx + (e.deltaY > 0 ? 1 : -1) + list.length) % list.length;
+        }
+      }, { passive: false });
+      laPill.onclick = (e) => {
+        const list = (be && Array.isArray(be.live_activities)) ? be.live_activities : [];
+        const act = list.length ? list[((liveActIdx % list.length) + list.length) % list.length] : null;
+        if (act && act.click_url) {
+          e.stopPropagation();
+          apiPost("/open-file", { path: act.click_url });
+        }
+      };
+    }
+
+    // Two-Way AirDrop: Receive from Phone / iPad QR button
+    const recvBtn = document.getElementById("btn-shelf-receive");
+    if (recvBtn) {
+      recvBtn.onclick = async () => {
+        const res = await apiPost("/file-receive-qr", {});
+        if (res && res.ok) {
+          lastQrUrl = res.url || "";
+          document.getElementById("qr-svg-wrap").innerHTML = res.svg || "";
+          document.getElementById("qr-fname").textContent = "Receive from Phone / iPad";
+          document.getElementById("qr-sub").textContent = `Scan to upload files or links · ${res.expires_min}m`;
+          document.getElementById("ask-jarvis-card").classList.add("hidden");
+          document.getElementById("qr-drop-card").classList.remove("hidden");
+        } else {
+          showShelfToast("Could not start Receive QR");
+        }
+      };
+    }
 
     // QR Drop Card controls
     const qrCopy = document.getElementById("btn-qr-copy");

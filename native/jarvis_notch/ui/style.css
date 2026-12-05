@@ -2321,3 +2321,125 @@ html, body {
 .toast-badge.slack { background: rgba(168, 85, 247, 0.24); border-color: rgba(168, 85, 247, 0.44); color: #d8b4fe; }
 .toast-badge.mail { background: rgba(10, 132, 255, 0.24); border-color: rgba(10, 132, 255, 0.44); color: #60a5fa; }
 .toast-badge.telegram { background: rgba(38, 165, 228, 0.24); border-color: rgba(38, 165, 228, 0.44); color: #38bdf8; }
+
+/* ================= v2.3.0: INCOMING CALL, OTP, LIVE ACTIVITY & TWO-WAY AIRDROP ================= */
+.shelf-card-btns { display: flex; gap: 6px; margin-top: 2px; flex-wrap: wrap; justify-content: center; }
+
+/* 1-Click OTP / 2FA Pill */
+.otp-code-val {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+}
+#otp-copy-btn {
+  padding: 2px 9px;
+  font-size: 10px;
+  border-radius: 99px;
+  margin-left: 2px;
+}
+
+/* Universal Live Activity Pill (bottom hairline progress bar) */
+#pill-activity { position: relative; cursor: pointer; }
+.la-prog-track {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.la-prog-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 2px;
+  background: #38bdf8;
+  transition: width 260ms ease;
+}
+
+/* iPhone Dynamic Island Incoming Call Takeover */
+#page-incoming-call {
+  padding: 0 14px;
+}
+.ic-row {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ic-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+.ic-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.30), rgba(88, 101, 242, 0.35));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.ic-meta { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.ic-caller {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  line-height: 1.15;
+}
+.ic-sub {
+  font-family: var(--font-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.50);
+  line-height: 1.15;
+}
+.ic-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.ic-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), filter 140ms ease;
+}
+.ic-btn:hover { transform: scale(1.07); filter: brightness(1.08); }
+.ic-btn:active { transform: scale(0.93); }
+.ic-btn.decline {
+  background: #ff453a;
+  box-shadow: 0 4px 14px rgba(255, 69, 58, 0.36);
+}
+.ic-btn.answer {
+  background: #30d158;
+  box-shadow: 0 4px 16px rgba(48, 209, 88, 0.42);
+  animation: icAnswerPulse 1.4s ease-in-out infinite;
+}
+@keyframes icAnswerPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(48, 209, 88, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(48, 209, 88, 0); }
+}

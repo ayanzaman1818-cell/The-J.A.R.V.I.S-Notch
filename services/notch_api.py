@@ -158,13 +158,59 @@ class _RustNotchRuntime:
         self._ui_cmd: dict[str, Any] = {}
         self._ui_cmd_seq = 0
 
-        # Live Windows Notification Listener (Discord, WhatsApp, Slack, Mail...)
+        # Open Live Activities, Steam Downloads, OTP/2FA Extractor, Incoming Call Takeover & Two-Way AirDrop
+        from services.live_activities import LiveActivityRegistry, SteamDownloadWatcher
         from services.notch_pro import WindowsNotificationWatcher
+
+        self._live_activities = LiveActivityRegistry(on_finish_tick=self._flash_done_tick)
+        self._steam_watcher = SteamDownloadWatcher(self._live_activities)
+        self._otp_code = ""
+        self._otp_source = ""
+        self._otp_until = 0.0
+        self._otp_seq = 0
+        self._incoming_call: dict[str, Any] | None = None
+        self._incoming_call_seq = 0
+        self._airdrop_files: list[str] = []
+        self._airdrop_seq = 0
 
         self._notif_watcher = WindowsNotificationWatcher(
             lambda title, body, src: self.notify(title, body, source=src),
             is_enabled=lambda: bool(((self._voiceos_cache or {}).get("settings") or {}).get("live_notifs", True)),
+            on_otp=self._on_otp_detected,
+            on_incoming_call=self._on_incoming_call,
         )
+
+    def _flash_done_tick(self) -> None:
+        try:
+            from services import voiceos as voiceos_svc
+
+            voiceos_svc.play_chime("done")
+        except Exception:
+            pass
+        self._dictate_mode = "command"
+        self._dictate_phase = "done"
+        self._dictate_preview = ""
+        self._dictate_done_until = time.time() + 1.05
+
+    def _on_otp_detected(self, code: str, source: str) -> None:
+        self._otp_code = str(code or "").strip()[:12]
+        self._otp_source = str(source or "Auth").strip()[:24]
+        self._otp_until = time.time() + 20.0
+        self._otp_seq += 1
+
+    def _on_incoming_call(self, info: dict[str, Any]) -> None:
+        self._incoming_call = dict(info)
+        self._incoming_call_seq += 1
+
+    def _on_airdrop_received(self, kind: str, value: str) -> None:
+        if kind == "text":
+            self.copy_clipboard(value)
+            self._flash_done_tick()
+        elif kind == "file":
+            self._airdrop_files.insert(0, value)
+            self._airdrop_files = self._airdrop_files[:8]
+            self._airdrop_seq += 1
+            self._flash_done_tick()
 
     # ------------------------------------------------------------------
     # Model Switcher
@@ -1133,6 +1179,26 @@ class _RustNotchRuntime:
             "toast_seq": self._toast_seq,
             "ui_cmd": self._ui_cmd,
             "ui_cmd_seq": self._ui_cmd_seq,
+            "live_activities": self._live_activities.list_active(),
+            "otp": {
+                "active": bool(self._otp_code and time.time() < self._otp_until),
+                "code": self._otp_code,
+                "source": self._otp_source,
+                "seq": self._otp_seq,
+            },
+            "incoming_call": (
+                {
+                    "active": True,
+                    "caller": str(self._incoming_call.get("caller") or "Unknown"),
+                    "app": str(self._incoming_call.get("app") or "Call"),
+                    "subtitle": str(self._incoming_call.get("subtitle") or "incoming call"),
+                    "seq": self._incoming_call_seq,
+                }
+                if (self._incoming_call and time.time() < float(self._incoming_call.get("expires_at") or 0))
+                else {"active": False, "caller": "", "app": "", "subtitle": "incoming call", "seq": self._incoming_call_seq}
+            ),
+            "airdrop_files": list(self._airdrop_files),
+            "airdrop_seq": self._airdrop_seq,
         }
 
     # ------------------------------------------------------------------
@@ -1857,6 +1923,55 @@ class _RustNotchRuntime:
 
                     fp = str(data.get("path") or "").strip()
                     self._send_json(200, create_qr_drop(fp))
+                elif self.path == "/file-receive-qr":
+                    from services.notch_pro import create_receive_qr
+
+                    self._send_json(200, create_receive_qr(on_received=runtime._on_airdrop_received))
+                elif self.path == "/live-activity/update":
+                    item = runtime._live_activities.upsert(data)
+                    self._send_json(200, {"ok": True, "item": item})
+                elif self.path == "/live-activity/end":
+                    aid = str(data.get("id") or "").strip()
+                    show_tick = bool(data.get("show_tick", False))
+                    ok = runtime._live_activities.end(aid, show_tick=show_tick)
+                    self._send_json(200, {"ok": ok})
+                elif self.path == "/incoming-call":
+                    if data.get("clear"):
+                        runtime._incoming_call = None
+                        self._send_json(200, {"ok": True, "active": False})
+                    else:
+                        caller = str(data.get("caller") or data.get("name") or "Unknown").strip()[:36]
+                        app_name = str(data.get("app") or "Call").strip()[:24]
+                        ttl = max(5.0, min(float(data.get("ttl_sec") or 35.0), 120.0))
+                        runtime._on_incoming_call(
+                            {
+                                "caller": caller,
+                                "app": app_name,
+                                "subtitle": str(data.get("subtitle") or "incoming call")[:28],
+                                "started_at": time.time(),
+                                "expires_at": time.time() + ttl,
+                            }
+                        )
+                        self._send_json(200, {"ok": True, "active": True})
+                elif self.path == "/incoming-call-action":
+                    from services.live_activities import handle_incoming_call_action
+
+                    act = str(data.get("action") or "decline").strip().lower()
+                    cur = runtime._incoming_call or {}
+                    app_name = str(data.get("app") or cur.get("app") or "")
+                    runtime._incoming_call = None
+                    ok, msg = handle_incoming_call_action(act, app_name)
+                    self._send_json(200, {"ok": ok, "msg": msg})
+                elif self.path == "/otp-copy":
+                    code = str(data.get("code") or runtime._otp_code or "").strip()
+                    if code:
+                        runtime.copy_clipboard(code)
+                        runtime._otp_until = 0.0
+                        runtime._flash_done_tick()
+                    self._send_json(200, {"ok": bool(code)})
+                elif self.path == "/otp-dismiss":
+                    runtime._otp_until = 0.0
+                    self._send_json(200, {"ok": True})
                 elif self.path == "/file-action":
                     from services.notch_pro import run_file_action
 
@@ -1931,6 +2046,8 @@ class _RustNotchRuntime:
             if (self._voiceos_cache.get("settings") or {}).get("wake_word", True):
                 self._wake_listener.start()
             self._notif_watcher.start()
+            self._steam_watcher.start()
+            self._live_activities.load_dropin_plugins()
         return True
 
     def _rust_exe_path(self) -> Path:
@@ -2000,6 +2117,7 @@ class _RustNotchRuntime:
         self.cancel_dictation()
         self._wake_listener.stop()
         self._notif_watcher.stop()
+        self._steam_watcher.stop()
         if self._gsmtc_proc is not None:
             try:
                 self._gsmtc_proc.terminate()

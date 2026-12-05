@@ -78,6 +78,22 @@
           </svg>
         </div>
 
+        <!-- 1-Click 2FA / OTP Code Extractor pill -->
+        <div id="pill-otp" class="pill-view hidden">
+          <span class="status-dot green"></span>
+          <span id="otp-src" class="pill-sub">Code</span>
+          <span id="otp-code" class="otp-code-val">482 910</span>
+          <button id="otp-copy-btn" class="pill-action cyan sm">Copy</button>
+        </div>
+
+        <!-- Universal Third-Party Live Activity pill (Steam Downloads, Plugins, Custom API — scroll to cycle!) -->
+        <div id="pill-activity" class="pill-view hidden">
+          <span id="la-dot" class="status-dot cyan"></span>
+          <span id="la-left" class="pill-label ellipsis">Live Activity</span>
+          <span id="la-right" class="pill-val cyan">0%</span>
+          <div id="la-prog-track" class="la-prog-track hidden"><div id="la-prog-fill" class="la-prog-fill"></div></div>
+        </div>
+
         <!-- Privacy standalone pill -->
         <div id="pill-privacy" class="pill-view hidden">
           <span id="priv-pill-dot" class="priv-dot mic"></span>
@@ -420,9 +436,12 @@
               </div>
               <div class="ask-drop-card" id="ask-jarvis-card">
                 <div id="ask-spark-svg" class="ask-spark"></div>
-                <div class="ask-title">Smart Drop Zone</div>
-                <div class="ask-sub">Drop any file for 1-click QR phone share, compress, zip, or AI vision</div>
-                <button class="pill-action cyan" id="btn-shelf-snip">Inspect Screen Now</button>
+                <div class="ask-title">Two-Way AirDrop</div>
+                <div class="ask-sub">Drop files to send to iPad/Phone, or scan to receive files & links</div>
+                <div class="shelf-card-btns">
+                  <button class="pill-action green sm" id="btn-shelf-receive">Receive QR</button>
+                  <button class="pill-action cyan sm" id="btn-shelf-snip">Inspect Screen</button>
+                </div>
               </div>
               <div class="qr-drop-card hidden" id="qr-drop-card">
                 <div id="qr-svg-wrap" class="qr-svg-wrap"></div>
@@ -717,6 +736,23 @@
             <div class="td-actions">
               <button class="pill-action amber sm" id="btn-td-more">+1 min</button>
               <button class="mini-round-btn danger lg" id="btn-td-dismiss" title="Dismiss"></button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PAGE 10: IPHONE DYNAMIC ISLAND INCOMING CALL TAKEOVER -->
+        <section id="page-incoming-call" class="page hidden">
+          <div class="ic-row">
+            <div class="ic-left">
+              <div id="ic-avatar" class="ic-avatar">A</div>
+              <div class="ic-meta">
+                <div id="ic-caller" class="ic-caller ellipsis">Alex</div>
+                <div id="ic-sub" class="ic-sub">incoming call</div>
+              </div>
+            </div>
+            <div class="ic-actions">
+              <button id="btn-ic-decline" class="ic-btn decline" title="Decline"></button>
+              <button id="btn-ic-answer" class="ic-btn answer" title="Answer"></button>
             </div>
           </div>
         </section>
