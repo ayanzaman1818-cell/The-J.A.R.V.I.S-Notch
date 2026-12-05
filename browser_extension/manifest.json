@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "The J.A.R.V.I.S Notch — Universal Live Activities",
+  "version": "1.0.0",
+  "description": "Mirrors browser downloads, food delivery ETAs, cloud builds, live sports scores, or any pinned tab straight into The J.A.R.V.I.S Notch.",
+  "permissions": ["downloads", "tabs", "storage"],
+  "host_permissions": ["http://127.0.0.1:18765/*", "<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "J.A.R.V.I.S Notch Live Activities"
+  }
+}

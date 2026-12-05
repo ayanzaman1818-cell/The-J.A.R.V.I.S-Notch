@@ -1791,10 +1791,19 @@ class _RustNotchRuntime:
                     runtime.save_notes(str(data.get("text") or ""))
                     self._send_json(200, {"ok": True})
                 elif self.path == "/open-file":
-                    fp = str(data.get("path") or "")
-                    if fp and os.path.exists(fp):
+                    fp = str(data.get("path") or "").strip()
+                    if fp:
                         try:
-                            os.startfile(fp)
+                            if fp.startswith("focus:"):
+                                from services import voiceos as voiceos_svc
+
+                                voiceos_svc.focus_app_fast(fp[6:].strip())
+                            elif fp.startswith(("http://", "https://")):
+                                import webbrowser
+
+                                webbrowser.open(fp)
+                            elif fp.startswith(("steam://", "ms-settings:")) or os.path.exists(fp):
+                                os.startfile(fp)
                         except Exception:
                             pass
                     self._send_json(200, {"ok": True})

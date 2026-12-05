@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { width: 250px; margin: 0; padding: 14px; background: #050507; color: #fff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+    .hdr { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .title { font-size: 13px; font-weight: 700; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #30d158; box-shadow: 0 0 8px #30d158; }
+    .sub { font-size: 11px; color: rgba(255,255,255,.6); margin-bottom: 12px; line-height: 1.4; }
+    button { width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(56,189,248,.35); background: rgba(56,189,248,.16); color: #7dd3fc; font-size: 12px; font-weight: 700; cursor: pointer; margin-bottom: 6px; }
+    button.red { border-color: rgba(255,69,58,.35); background: rgba(255,69,58,.14); color: #ff6961; }
+    #status { font-size: 11px; color: #30d158; min-height: 16px; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="hdr"><span class="title">J.A.R.V.I.S Live Activities</span><span class="dot" id="conn-dot"></span></div>
+  <div class="sub">Automatically mirrors Downloads, Food Delivery ETAs, Deploys & Live Scores. Or pin ANY tab:</div>
+  <button id="btn-pin">Pin This Tab to Notch</button>
+  <button id="btn-unpin" class="red">Unpin Tab</button>
+  <div id="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>
