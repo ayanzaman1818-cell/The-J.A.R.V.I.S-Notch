@@ -10,6 +10,33 @@
 >
 > **Upgrading?** Re-run the 1-line installer below (or grab the new `jarvis-notch.exe` from [Releases](https://github.com/ayanzaman1818-cell/The-J.A.R.V.I.S-Notch/releases/latest)) to get the updated native binary immediately.
 
+## Visual Showcase (`v2.4.0` Apple HIG Dark-Glass)
+
+### Collapsed Pill States
+| Idle / Ambient | Live Activity / Focus Timer | Voice / Listening |
+| :---: | :---: | :---: |
+| ![Idle Ambient Pill](assets/screenshots/notch-idle-ambient.png) | ![Focus Timer Pill](assets/screenshots/notch-focus-timer.png) | ![Voice Listening Pill](assets/screenshots/notch-voice-listening.png) |
+| *Status dot, mic indicator, clock & connectivity* | *Circular SVG progress ring, countdown & clock* | *HiDPI `#0A84FF` waveform + Listening state* |
+
+### Expanded HUD Card
+<p align="center">
+  <img src="assets/screenshots/notch-expanded-hud.png" alt="Expanded HUD Card — Focus & Study + Now Playing" width="760" />
+</p>
+<p align="center"><em>Header bar (Jarvis + Online pill), Focus &amp; Study ring + Smart Stack, Now Playing with integrated volume/output switcher, and Quick Action pills</em></p>
+
+<details>
+<summary><strong>Expanded HUD — Inline Quick Memo &amp; Active Semantic States (Listening / Mute Voice)</strong></summary>
+<p align="center">
+  <img src="assets/screenshots/notch-expanded-memo.png" alt="Expanded HUD with Quick Memo and Mute Voice active" width="760" />
+</p>
+</details>
+
+### Interactive Overlays
+| AI Dropzone | Permission Gate |
+| :---: | :---: |
+| ![AI Dropzone](assets/screenshots/notch-ai-dropzone.png) | ![Permission Gate](assets/screenshots/notch-permission-gate.png) |
+| *Drag-and-drop file actions: Summarize, Extract Tasks, Send to Telegram & QR Drop* | *Pending agent approval with TTL countdown, Approve & Cancel* |
+
 <details>
 <summary><strong>v2.0 Architecture Highlights — 100% Native Rust GPU Notch (5 MB RAM, 655 KB Binary)</strong></summary>
 
