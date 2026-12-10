@@ -172,6 +172,10 @@ class _RustNotchRuntime:
         self._incoming_call_seq = 0
         self._airdrop_files: list[str] = []
         self._airdrop_seq = 0
+        self._permission_req: dict[str, Any] | None = None
+        self._permission_seq = 0
+        self._permission_seen_db_token = ""
+        self._permission_dismissed_tokens: set[str] = set()
 
         self._notif_watcher = WindowsNotificationWatcher(
             lambda title, body, src: self.notify(title, body, source=src),
@@ -211,6 +215,182 @@ class _RustNotchRuntime:
             self._airdrop_files = self._airdrop_files[:8]
             self._airdrop_seq += 1
             self._flash_done_tick()
+
+    # ------------------------------------------------------------------
+    # Permission Gate, Quick Memo & AI Dropzone Telegram Delivery
+    # ------------------------------------------------------------------
+    def request_permission(
+        self,
+        title: str,
+        summary: str,
+        *,
+        kind: str = "action",
+        token: str = "",
+        source: str = "Jarvis Agent",
+        ttl_sec: float = 90.0,
+    ) -> dict[str, Any]:
+        """Surface a pending approval prompt in the Notch Permission Gate overlay."""
+        tok = (token or f"perm_{int(time.time() * 1000)}").strip()[:64]
+        ttl = max(10.0, min(float(ttl_sec or 90.0), 600.0))
+        self._permission_dismissed_tokens.discard(tok)
+        self._permission_seq += 1
+        self._permission_req = {
+            "token": tok,
+            "kind": str(kind or "action").strip()[:32],
+            "title": str(title or "Approval Required").strip()[:64],
+            "summary": str(summary or "Confirm pending action").strip()[:220],
+            "source": str(source or "Jarvis Agent").strip()[:32],
+            "expires_at": time.time() + ttl,
+            "seq": self._permission_seq,
+            "origin": "memory",
+        }
+        return self._current_permission_state()
+
+    def _current_permission_state(self) -> dict[str, Any]:
+        """Return active in-memory or database pending_action for the Permission Gate UI."""
+        now = time.time()
+        req = self._permission_req
+        if req is not None:
+            if now < float(req.get("expires_at") or 0):
+                rem = max(0, int(round(float(req["expires_at"]) - now)))
+                return {
+                    "active": True,
+                    "token": str(req.get("token") or ""),
+                    "kind": str(req.get("kind") or "action"),
+                    "title": str(req.get("title") or "Approval Required"),
+                    "summary": str(req.get("summary") or ""),
+                    "source": str(req.get("source") or "Jarvis Agent"),
+                    "expires_in": rem,
+                    "seq": int(req.get("seq") or self._permission_seq),
+                }
+            self._permission_req = None
+
+        if self.owner_id:
+            try:
+                pending = db.get_latest_pending_action(self.owner_id)
+                if pending and pending.token not in self._permission_dismissed_tokens:
+                    if pending.token != self._permission_seen_db_token:
+                        self._permission_seen_db_token = pending.token
+                        self._permission_seq += 1
+                    rem = max(0, int(round(float(pending.expires_at) - now)))
+                    kind_lbl = str(pending.kind or "action").replace("_", " ").title()
+                    return {
+                        "active": True,
+                        "token": str(pending.token),
+                        "kind": str(pending.kind or "action"),
+                        "title": f"Approve {kind_lbl}",
+                        "summary": str(pending.summary or "Confirm pending action")[:220],
+                        "source": "Jarvis Agent",
+                        "expires_in": rem,
+                        "seq": self._permission_seq,
+                    }
+            except Exception:
+                pass
+
+        return {
+            "active": False,
+            "token": "",
+            "kind": "",
+            "title": "",
+            "summary": "",
+            "source": "",
+            "expires_in": 0,
+            "seq": self._permission_seq,
+        }
+
+    def respond_permission(self, token: str, *, approved: bool) -> dict[str, Any]:
+        """Approve or cancel a pending permission gate request (DB-backed or in-memory)."""
+        tok = (token or "").strip()
+        req = self._permission_req
+        if req and (not tok or tok == req.get("token")):
+            self._permission_req = None
+            if approved:
+                self._flash_done_tick()
+                return {"ok": True, "approved": True, "msg": "Approved"}
+            return {"ok": True, "approved": False, "msg": "Cancelled"}
+
+        if tok:
+            self._permission_dismissed_tokens.add(tok)
+            if len(self._permission_dismissed_tokens) > 64:
+                self._permission_dismissed_tokens.clear()
+
+        if not approved:
+            try:
+                if tok and self.owner_id:
+                    db.pop_pending_action(self.owner_id, tok)
+                elif self.owner_id:
+                    db.clear_pending_actions(self.owner_id)
+            except Exception:
+                pass
+            return {"ok": True, "approved": False, "msg": "Cancelled"}
+
+        # Execute confirmed DB pending_action asynchronously (mirrors Telegram act_ok flow)
+        def _exec_confirm() -> None:
+            try:
+                from tools.integrations import confirm_action
+
+                ctx = ToolContext(
+                    bot=self.bot,
+                    chat_id=self.owner_id,
+                    job_queue=self.job_queue,
+                    user_id=self.owner_id,
+                )
+                coro = confirm_action(ctx, token=tok)
+                if self._loop and self._loop.is_running():
+                    res = str(asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout=45.0) or "")
+                else:
+                    res = str(asyncio.run(coro) or "")
+                self._flash_done_tick()
+                if res:
+                    self.notify("Action Approved", res[:180], source="JARVIS")
+            except Exception as exc:
+                self.notify("Approval Error", str(exc)[:180], source="JARVIS")
+
+        if tok:
+            threading.Thread(target=_exec_confirm, name="jarvis-perm-approve", daemon=True).start()
+            return {"ok": True, "approved": True, "msg": "Executing approved action..."}
+        self._flash_done_tick()
+        return {"ok": True, "approved": True, "msg": "Approved"}
+
+    def append_quick_memo(self, text: str) -> dict[str, Any]:
+        """Append a timestamped quick memo line to the persistent Notch scratchpad."""
+        clean = (text or "").strip()[:400]
+        if not clean:
+            return {"ok": False, "error": "Empty memo"}
+        existing = self.read_notes().rstrip()
+        stamp = datetime.now().strftime("%H:%M")
+        entry = f"[{stamp}] {clean}"
+        combined = f"{existing}\n{entry}" if existing else entry
+        self.save_notes(combined)
+        self._flash_done_tick()
+        return {"ok": True, "entry": entry, "text": combined}
+
+    def send_file_to_telegram(self, file_path: str, caption: str = "") -> dict[str, Any]:
+        """Send a dropped file directly to the owner's Telegram chat via the active bot."""
+        fp = Path(str(file_path or "").strip())
+        if not fp.is_file():
+            return {"ok": False, "error": "File not found"}
+        if not self.bot or not self.owner_id:
+            return {"ok": False, "error": "Telegram bot not connected"}
+
+        async def _send() -> None:
+            ext = fp.suffix.lower()
+            cap = (caption or f"Sent from J.A.R.V.I.S Dropzone: {fp.name}")[:1000]
+            with fp.open("rb") as fh:
+                if ext in (".png", ".jpg", ".jpeg", ".webp"):
+                    await self.bot.send_photo(chat_id=self.owner_id, photo=fh, caption=cap)
+                else:
+                    await self.bot.send_document(chat_id=self.owner_id, document=fh, filename=fp.name, caption=cap)
+
+        try:
+            if self._loop and self._loop.is_running():
+                asyncio.run_coroutine_threadsafe(_send(), self._loop).result(timeout=30.0)
+            else:
+                asyncio.run(_send())
+            self._flash_done_tick()
+            return {"ok": True, "label": f"Sent {fp.name} to Telegram"}
+        except Exception as exc:
+            return {"ok": False, "error": f"Telegram send failed: {exc}"[:140]}
 
     # ------------------------------------------------------------------
     # Model Switcher
@@ -1199,6 +1379,7 @@ class _RustNotchRuntime:
             ),
             "airdrop_files": list(self._airdrop_files),
             "airdrop_seq": self._airdrop_seq,
+            "permission": self._current_permission_state(),
         }
 
     # ------------------------------------------------------------------
@@ -2029,6 +2210,28 @@ class _RustNotchRuntime:
                         res = check_and_apply_updates_once()
                         msg = "Updated!" if (res.get("binary") or res.get("source")) else "Up to date"
                     self._send_json(200, {"ok": ok, "msg": msg})
+                elif self.path == "/permission-request":
+                    perm = runtime.request_permission(
+                        title=str(data.get("title") or "Approval Required"),
+                        summary=str(data.get("summary") or data.get("body") or "Confirm pending action"),
+                        kind=str(data.get("kind") or "action"),
+                        token=str(data.get("token") or ""),
+                        source=str(data.get("source") or "Jarvis Agent"),
+                        ttl_sec=float(data.get("ttl_sec") or 90.0),
+                    )
+                    self._send_json(200, {"ok": True, "permission": perm})
+                elif self.path == "/permission-respond":
+                    tok = str(data.get("token") or "")
+                    approved = bool(data.get("approved", False))
+                    res = runtime.respond_permission(tok, approved=approved)
+                    self._send_json(200, res)
+                elif self.path == "/quick-memo":
+                    res = runtime.append_quick_memo(str(data.get("text") or ""))
+                    self._send_json(200, res)
+                elif self.path == "/file-send-telegram":
+                    fp = str(data.get("path") or "").strip()
+                    cap = str(data.get("caption") or "").strip()
+                    self._send_json(200, runtime.send_file_to_telegram(fp, caption=cap))
                 else:
                     self._send_json(404, {"error": "not_found"})
 
@@ -2191,3 +2394,24 @@ def stop_rust_notch() -> None:
 def notify_rust_notch(title: str, body: str, source: str = "JARVIS") -> None:
     if _RUNTIME is not None:
         _RUNTIME.notify(title, body, source)
+
+
+def request_rust_notch_permission(
+    title: str,
+    summary: str,
+    *,
+    kind: str = "action",
+    token: str = "",
+    source: str = "Jarvis Agent",
+    ttl_sec: float = 90.0,
+) -> dict[str, Any] | None:
+    if _RUNTIME is not None:
+        return _RUNTIME.request_permission(
+            title,
+            summary,
+            kind=kind,
+            token=token,
+            source=source,
+            ttl_sec=ttl_sec,
+        )
+    return None

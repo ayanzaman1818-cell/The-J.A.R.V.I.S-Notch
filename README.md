@@ -1,21 +1,33 @@
 # The J.A.R.V.I.S Notch
 
 > [!IMPORTANT]
-> **MAJOR RELEASE (`v2.0`) — THE ENTIRE NOTCH HAS BEEN REBUILT 100% IN NATIVE RUST!**
+> **MAJOR UPDATE (`v2.4.0`) — Apple HIG Dark-Glass Redesign, AI Dropzone & Permission Gate!**
 >
-> We completely removed the old Python + PySide6 notch (**13,800+ lines deleted**) and **rebuilt the entire Dynamic Island desktop notch from the ground up in Rust** — powered by **Tauri Core (`tao` + `wry` GPU WebView2)** + our native **`jarvis_core` Rust Win32 / CoreAudio / WASAPI Loopback DSP engine**.
+> The entire Dynamic Island notch overlay has been redesigned from the ground up with **Apple Human Interface Guidelines dark-glass styling** (`#0B0B0D` translucent obsidian glass, concentric `9999px → 28px` morphing, bundled **SF Pro Display / SF Pro Text** typography, and semantic active-state accents):
+> - **Refined Collapsed States**: Minimal Ambient pill (status dot, mic, clock, Wi-Fi), Focus Timer with live circular SVG progress ring, and HiDPI `#0A84FF` Voice Listening waveform.
+> - **Redesigned Expanded HUD Card**: `"Jarvis"` + semantic `Online` pill header, 2-column concentric **Focus & Study** + **Now Playing** (with integrated volume & output switcher) bento layout, inline **Quick Memo**, and 1-click **Ask Screen**, **Mute Voice**, and **Minimize** pills.
+> - **New Interactive Overlays**: Drag-and-drop **AI Dropzone** (`Summarize`, `Extract Tasks`, `Send to Telegram`, `QR Drop`) and live **Permission Gate** (`Approve` / `Cancel` for agent actions).
 >
-> | Metric | Old Python + PySide6 Notch | New `v2.0` Rust GPU Notch |
-> | :--- | :--- | :--- |
-> | **Rust Host Private RAM** | ~280–360 MB (PySide6 + Qt) | **5.05 MB** *(15.47 MB Working Set)* |
-> | **Standalone Binary** | ~180 MB Qt / PySide6 runtime | **654.5 KB** (`jarvis-notch.exe`) + **235.5 KB** (`jarvis_native.dll`) |
-> | **Rendering & Typography** | CPU `QPainter` | **60/120fps GPU DirectComposition** + DirectWrite ClearType **SF Pro Display** |
-> | **Audio Analysis** | Scalar peak polling | **Live Rust WASAPI Loopback 3-Band DSP** (`Bass` / `Vocals` / `Treble`) |
-> | **Hot-Reload** | Python `.py` only | **Python + Lock-Free Shadow-Copy Rust Binary Hot-Reload** |
+> **Upgrading?** Re-run the 1-line installer below (or grab the new `jarvis-notch.exe` from [Releases](https://github.com/ayanzaman1818-cell/The-J.A.R.V.I.S-Notch/releases/latest)) to get the updated native binary immediately.
+
+<details>
+<summary><strong>v2.0 Architecture Highlights — 100% Native Rust GPU Notch (5 MB RAM, 655 KB Binary)</strong></summary>
+
+We completely removed the old Python + PySide6 notch (**13,800+ lines deleted**) and **rebuilt the entire Dynamic Island desktop notch from the ground up in Rust** — powered by **Tauri Core (`tao` + `wry` GPU WebView2)** + our native **`jarvis_core` Rust Win32 / CoreAudio / WASAPI Loopback DSP engine**.
+
+| Metric | Old Python + PySide6 Notch | New `v2.0+` Rust GPU Notch |
+| :--- | :--- | :--- |
+| **Rust Host Private RAM** | ~280–360 MB (PySide6 + Qt) | **5.05 MB** *(15.47 MB Working Set)* |
+| **Standalone Binary** | ~180 MB Qt / PySide6 runtime | **654.5 KB** (`jarvis-notch.exe`) + **235.5 KB** (`jarvis_native.dll`) |
+| **Rendering & Typography** | CPU `QPainter` | **60/120fps GPU DirectComposition** + DirectWrite ClearType **SF Pro Display** |
+| **Audio Analysis** | Scalar peak polling | **Live Rust WASAPI Loopback 3-Band DSP** (`Bass` / `Vocals` / `Treble`) |
+| **Hot-Reload** | Python `.py` only | **Python + Lock-Free Shadow-Copy Rust Binary Hot-Reload** |
+
+</details>
 
 A Dynamic Island–inspired **Windows 11 Desktop Notch & AI Command Hub**, powered by our own custom fine-tuned **[JARVIS-Qwen-7B (`AyanZaman19/jarvis-qwen-7b-gguf`)](https://huggingface.co/AyanZaman19/jarvis-qwen-7b-gguf)** local model via LM Studio + **Google Gemini / Gemma** cloud fallback, with full Telegram, PC control, and Composio integrations.
 
-Designed around pure pitch-black (`#07080b`) borderless concave Dynamic Island geometry (zero outer halo), bundled Apple **SF Pro Display** typography, 100% custom vector SVG icons (zero Windows emojis), silky zero-bounce quintic morphing, and automatic per-pixel click-through around the notch.
+Designed around translucent obsidian dark-glass (`#0B0B0D`) concentric Dynamic Island geometry, bundled Apple **SF Pro Display / SF Pro Text** typography, 100% custom vector SVG icons (zero Windows emojis), silky spring-like morphing, and automatic per-pixel click-through around the notch.
 
 ---
 

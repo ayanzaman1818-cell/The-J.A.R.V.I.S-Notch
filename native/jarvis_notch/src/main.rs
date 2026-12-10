@@ -483,6 +483,11 @@ fn main() {
                         "window.__jarvisDragEnter && window.__jarvisDragEnter();".to_string(),
                     ));
                 }
+                DragDropEvent::Leave => {
+                    let _ = proxy_dnd.send_event(UserEvent::EvalJs(
+                        "window.__jarvisDragLeave && window.__jarvisDragLeave();".to_string(),
+                    ));
+                }
                 DragDropEvent::Drop { paths, .. } => {
                     let list: Vec<String> = paths
                         .into_iter()

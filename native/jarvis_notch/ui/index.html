@@ -9,42 +9,42 @@
 </head>
 <body>
   <div id="stage">
-    <!-- Dynamic Island SVG Hardware OLED Silhouette (#050507, zero outer halo, subtle inner specular rim) -->
+    <!-- Dynamic Island SVG Obsidian Dark-Glass Silhouette (#0B0B0D + 1px rgba(255,255,255,0.12) hairline) -->
     <svg id="island-svg" width="920" height="540" viewBox="0 0 920 540" aria-hidden="true">
       <defs>
         <clipPath id="island-clip">
           <path id="island-clip-path" d="" />
         </clipPath>
         <linearGradient id="island-rim-grad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0" />
-          <stop offset="28%" stop-color="#ffffff" stop-opacity="0.03" />
-          <stop offset="100%" stop-color="#ffffff" stop-opacity="0.11" />
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.04" />
+          <stop offset="18%" stop-color="#ffffff" stop-opacity="0.10" />
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0.14" />
         </linearGradient>
         <radialGradient id="alb-grad-1" cx="50%" cy="50%" r="50%">
-          <stop id="ag1-s0" offset="0%" stop-color="#38bdf8" stop-opacity="0.90" />
-          <stop id="ag1-s1" offset="50%" stop-color="#38bdf8" stop-opacity="0.34" />
-          <stop offset="100%" stop-color="#050507" stop-opacity="0" />
+          <stop id="ag1-s0" offset="0%" stop-color="#0a84ff" stop-opacity="0.48" />
+          <stop id="ag1-s1" offset="50%" stop-color="#0a84ff" stop-opacity="0.16" />
+          <stop offset="100%" stop-color="#0b0b0d" stop-opacity="0" />
         </radialGradient>
         <radialGradient id="alb-grad-2" cx="50%" cy="50%" r="50%">
-          <stop id="ag2-s0" offset="0%" stop-color="#a855f7" stop-opacity="0.84" />
-          <stop id="ag2-s1" offset="50%" stop-color="#a855f7" stop-opacity="0.30" />
-          <stop offset="100%" stop-color="#050507" stop-opacity="0" />
+          <stop id="ag2-s0" offset="0%" stop-color="#30d158" stop-opacity="0.42" />
+          <stop id="ag2-s1" offset="50%" stop-color="#30d158" stop-opacity="0.14" />
+          <stop offset="100%" stop-color="#0b0b0d" stop-opacity="0" />
         </radialGradient>
         <radialGradient id="alb-grad-3" cx="50%" cy="50%" r="50%">
-          <stop id="ag3-s0" offset="0%" stop-color="#34d399" stop-opacity="0.76" />
-          <stop id="ag3-s1" offset="50%" stop-color="#34d399" stop-opacity="0.26" />
-          <stop offset="100%" stop-color="#050507" stop-opacity="0" />
+          <stop id="ag3-s0" offset="0%" stop-color="#0a84ff" stop-opacity="0.34" />
+          <stop id="ag3-s1" offset="50%" stop-color="#0a84ff" stop-opacity="0.10" />
+          <stop offset="100%" stop-color="#0b0b0d" stop-opacity="0" />
         </radialGradient>
       </defs>
-      <path id="island-bg-path" d="" fill="#050507" />
-      <!-- Strictly interior living album-cover mesh gradient (never bleeds outside notch) -->
+      <path id="island-bg-path" d="" fill="#0B0B0D" fill-opacity="0.94" />
+      <!-- Subtle restrained interior album tint (strictly clipped inside notch silhouette) -->
       <g id="ambient-group" clip-path="url(#island-clip)" opacity="0">
         <ellipse id="ambient-glow-1" cx="280" cy="70" rx="240" ry="155" fill="url(#alb-grad-1)" />
         <ellipse id="ambient-glow-2" cx="480" cy="110" rx="250" ry="165" fill="url(#alb-grad-2)" />
         <ellipse id="ambient-glow-3" cx="620" cy="60" rx="220" ry="145" fill="url(#alb-grad-3)" />
       </g>
-      <!-- Ultra-refined inner specular rim highlight clipped strictly inside hardware curves -->
-      <path id="island-rim-path" d="" fill="none" stroke="url(#island-rim-grad)" stroke-width="1.4" clip-path="url(#island-clip)" />
+      <!-- Crisp 1px Apple HIG hairline rim highlight -->
+      <path id="island-rim-path" d="" fill="none" stroke="url(#island-rim-grad)" stroke-width="1" clip-path="url(#island-clip)" />
     </svg>
 
     <!-- Active Notch Content Container (tracks exact morphing width/height) -->
@@ -55,11 +55,18 @@
         <span id="dot-cam" class="priv-dot cam hidden" title="Camera Active"></span>
       </div>
 
-      <!-- ================= IDLE / HOVER MICRO-PILL LAYER ================= -->
+      <!-- ================= COLLAPSED PILL LAYER ================= -->
       <div id="pill-layer">
-        <!-- Minimal pure OLED notch lip (zero text — click to expand) -->
-        <div id="pill-hover" class="pill-view hidden">
-          <span class="notch-grabber"></span>
+        <!-- Idle / Ambient Pill (Calm, max 2 primary signals: Status+Mic | Clock+Connectivity) -->
+        <div id="pill-ambient" class="pill-view hidden">
+          <div class="amb-left">
+            <span id="amb-status-dot" class="status-dot green" title="Jarvis Online"></span>
+            <span id="amb-mic-ico" class="pill-svg amb-ico" data-ico="mic" title="Voice Status"></span>
+          </div>
+          <div class="amb-right">
+            <span id="amb-clock" class="amb-clock">10:42</span>
+            <span id="amb-conn-ico" class="pill-svg amb-ico" data-ico="wifi" title="Connected"></span>
+          </div>
         </div>
 
         <!-- VoiceOS Live Dictation & In-Place Rewrite pill -->
@@ -162,17 +169,20 @@
           </div>
         </div>
 
-        <!-- Standalone Timer / Clock pill (idle + hover cancel) -->
+        <!-- Live Activity / Focus Timer Pill (Progress Ring + Countdown + Clock) -->
         <div id="pill-clock" class="pill-view hidden">
-          <svg id="clk-dial" width="16" height="16" viewBox="0 0 20 20">
-            <line x1="7.5" y1="2.2" x2="12.5" y2="2.2" stroke="#ff9f0a" stroke-width="1.6" stroke-linecap="round" />
-            <circle cx="10" cy="11" r="6.8" fill="none" stroke="rgba(255,159,10,0.28)" stroke-width="1.6" />
-            <circle id="clk-arc" cx="10" cy="11" r="6.8" fill="none" stroke="#ff9f0a" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="42.7" stroke-dashoffset="0" transform="rotate(-90 10 11)" />
-            <line id="clk-hand" x1="10" y1="11" x2="10" y2="6.2" stroke="#ff9f0a" stroke-width="1.6" stroke-linecap="round" />
-          </svg>
-          <span id="clk-hover-lbl" class="pill-sub amber hidden">Timer</span>
-          <span id="clk-time" class="pill-val amber">05:00</span>
-          <button id="clk-cancel-btn" class="mini-round-btn danger hidden" title="Cancel Timer"></button>
+          <div class="clk-left">
+            <svg id="clk-dial" width="16" height="16" viewBox="0 0 20 20">
+              <circle cx="10" cy="10" r="7.2" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2" />
+              <circle id="clk-arc" cx="10" cy="10" r="7.2" fill="none" stroke="#30d158" stroke-width="2" stroke-linecap="round" stroke-dasharray="45.24" stroke-dashoffset="0" transform="rotate(-90 10 10)" />
+            </svg>
+            <span id="clk-hover-lbl" class="pill-sub hidden">Focus</span>
+            <span id="clk-time" class="pill-val green">25:00</span>
+          </div>
+          <div class="clk-right">
+            <span id="clk-now" class="clk-now">10:42</span>
+            <button id="clk-cancel-btn" class="mini-round-btn danger hidden" title="Cancel Timer"></button>
+          </div>
         </div>
 
         <!-- Idle / Hover Music pill (+ optional right-side Timer badge for music_clock!) -->
@@ -201,207 +211,267 @@
           </div>
           <div id="music-clock-ext" class="music-clock-ext hidden">
             <span class="ext-sep"></span>
-            <span id="mc-time" class="pill-val amber">05:00</span>
+            <span id="mc-time" class="pill-val green">05:00</span>
             <button id="mc-cancel-btn" class="mini-round-btn danger hidden" title="Cancel Timer"></button>
           </div>
         </div>
       </div>
 
-      <!-- ================= EXPANDED PAGES LAYER (8 FULL PAGES) ================= -->
+      <!-- ================= EXPANDED PAGES LAYER ================= -->
       <div id="pages-layer" class="hidden">
 
-        <!-- PAGE 0: APPLE BENTO DOCKBAR DASHBOARD -->
+        <!-- PAGE 0: APPLE HIG DARK-GLASS EXPANDED HUD CARD -->
         <section id="page-dashboard" class="page hidden">
-          <!-- Section 1: Recessed Now Playing Glass Bento (magnetically hides when idle) -->
-          <div id="dash-music-sec" class="dash-music bento-card bento-s1 hidden">
-            <div id="dash-cover-wrap" class="dash-cover-wrap" title="Click for Synced Lyrics · Right-click to focus player">
-              <img id="dash-cover" class="dash-cover hidden" alt="" />
-              <div id="dash-cover-fb" class="dash-cover-fb"></div>
-              <div id="dash-player-badge" class="player-badge"></div>
+          <!-- Header Bar: "Jarvis" title + "Online" green status pill + quiet utility triggers -->
+          <header class="hud-header bento-s1">
+            <div class="hud-brand">
+              <span class="hud-title">Jarvis</span>
+              <span id="hud-online-pill" class="hud-status-pill online">
+                <span class="hud-status-dot"></span>
+                <span id="hud-status-text">Online</span>
+              </span>
             </div>
-            <div class="dash-media-info">
-              <div id="dash-song" class="dash-song ellipsis">Song Title</div>
-              <div id="dash-artist" class="dash-artist ellipsis">Artist</div>
-              <div class="dash-transport">
-                <button class="tr-btn" data-media="prev_track" title="Previous"></button>
-                <button class="tr-btn primary" id="dash-play-btn" data-media="play_pause" title="Play / Pause"></button>
-                <button class="tr-btn" data-media="next_track" title="Next"></button>
-                <button class="tr-btn" id="dash-lyrics-btn" title="Live Synced Lyrics"></button>
+            <div class="hud-header-right">
+              <div class="hud-meta">
+                <div id="cal-weather" class="hud-weather hidden">
+                  <span id="cal-w-icon" class="w-svg"></span>
+                  <span id="cal-w-temp" class="w-temp">24°</span>
+                </div>
+                <span id="cal-clock" class="hud-clock">10:42 AM</span>
+              </div>
+              <div class="hud-nav-icons">
+                <button class="hud-ico-btn" id="btn-open-chat" title="Quick AI Chat · Right-click: VoiceOS Studio"></button>
+                <button class="hud-ico-btn" id="btn-open-dropzone" title="AI Dropzone · Drop files for AI actions"></button>
+                <button class="hud-ico-btn" id="btn-open-tools" title="Utility Hub · Right-click: Spotlight (Alt+Space)"></button>
+                <button class="hud-ico-btn" id="btn-open-hub" title="Suggestions & Hub · Right-click: Settings"></button>
+                <button class="hud-ico-btn" id="btn-pin" title="Pin Notch · Right-click: Settings"></button>
+              </div>
+            </div>
+          </header>
+
+          <!-- 2-Column Concentric Bento Grid (r=16px inner cards inside r=28px outer + 12px padding) -->
+          <div class="hud-grid">
+            <!-- Card 1: Focus & Study Module (with subtle Smart Stack pager for Tasks & System) -->
+            <div id="hud-focus-card" class="hud-card bento-s2" title="Scroll to switch Focus / Tasks / System">
+              <div class="hud-card-hdr">
+                <div class="hud-card-hdr-l">
+                  <span id="focus-card-title" class="hud-card-label">Focus &amp; Study</span>
+                  <span id="hud-focus-state" class="hud-micro-pill">Ready</span>
+                </div>
+                <div class="hud-pager" id="ss-dots">
+                  <button class="hud-pdot active" data-ss="0" title="Focus &amp; Study"></button>
+                  <button class="hud-pdot" data-ss="1" title="Tasks"></button>
+                  <button class="hud-pdot" data-ss="2" title="System &amp; Network"></button>
+                </div>
+              </div>
+
+              <!-- View 0: Focus & Study Ring + Countdown + Study Block Label -->
+              <div id="hud-stack-0" class="hud-stack-pane">
+                <div class="focus-main">
+                  <div class="focus-ring-wrap">
+                    <svg class="focus-ring-svg" width="56" height="56" viewBox="0 0 60 60">
+                      <circle cx="30" cy="30" r="25" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="4" />
+                      <circle id="hud-focus-arc" cx="30" cy="30" r="25" fill="none" stroke="#30d158" stroke-width="4" stroke-linecap="round" stroke-dasharray="157.08" stroke-dashoffset="157.08" transform="rotate(-90 30 30)" />
+                    </svg>
+                    <span id="hud-focus-pct" class="focus-ring-val">25m</span>
+                  </div>
+                  <div class="focus-meta">
+                    <div id="hud-focus-time" class="focus-countdown">25:00</div>
+                    <div id="hud-focus-label" class="focus-study-lbl ellipsis">Deep Focus Session</div>
+                    <div id="hud-focus-sub" class="focus-study-sub ellipsis">No urgent events today</div>
+                  </div>
+                </div>
+                <div class="focus-controls">
+                  <button id="qp-focus" class="hud-mini-btn primary">
+                    <span class="btn-ico" data-ico="focus"></span>
+                    <span id="qp-focus-lbl">Start Focus</span>
+                  </button>
+                  <button id="qp-timer" class="hud-mini-btn">
+                    <span class="btn-ico" data-ico="clock"></span>
+                    <span>Timer</span>
+                  </button>
+                  <button id="btn-focus-tasks-jump" class="hud-mini-btn" title="Open Tasks">
+                    <span class="btn-ico" data-ico="tasks"></span>
+                    <span id="ss-task-cnt">0</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- View 1: Quick Tasks (preserves /task-add & /task-done integration) -->
+              <div id="hud-stack-1" class="hud-stack-pane hidden">
+                <div class="hud-tasks-bar">
+                  <form id="ss-task-form" class="ss-add-form">
+                    <input id="ss-task-input" type="text" autocomplete="off" placeholder="Add study task + Enter..." />
+                  </form>
+                </div>
+                <div id="ss-task-list" class="ss-task-list"></div>
+              </div>
+
+              <!-- View 2: System & Network Telemetry (preserves Rust 60fps CPU/RAM/Disk & Network) -->
+              <div id="hud-stack-2" class="hud-stack-pane hidden">
+                <div class="sys-rows">
+                  <div class="sys-row">
+                    <span class="sys-name">CPU</span>
+                    <div class="sys-bar"><div id="cpu-fill" class="sys-fill blue"></div></div>
+                    <span id="cpu-val" class="sys-pct">12%</span>
+                  </div>
+                  <div class="sys-row">
+                    <span class="sys-name">RAM</span>
+                    <div class="sys-bar"><div id="ram-fill" class="sys-fill green"></div></div>
+                    <span id="ram-val" class="sys-pct">48%</span>
+                  </div>
+                  <div class="sys-row">
+                    <span class="sys-name">DISK</span>
+                    <div class="sys-bar"><div id="disk-fill" class="sys-fill amber"></div></div>
+                    <span id="disk-val" class="sys-pct">61%</span>
+                  </div>
+                </div>
+                <div class="hud-net-foot">
+                  <span id="ss-net-down" class="hud-net-val">↓ 0 B/s</span>
+                  <span id="ss-net-up" class="hud-net-val">↑ 0 B/s</span>
+                  <span id="ss-batt-foot" class="hud-net-batt ellipsis">AC Power</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Card 2: Now Playing / Media Module + Integrated Volume Control -->
+            <div id="hud-media-card" class="hud-card bento-s3">
+              <div class="hud-card-hdr">
+                <span class="hud-card-label">Now Playing</span>
+                <span id="hud-media-source" class="hud-media-src ellipsis">Standby</span>
+              </div>
+              <div class="media-main">
+                <div id="dash-cover-wrap" class="dash-cover-wrap" title="Click for Synced Lyrics · Right-click to focus player">
+                  <img id="dash-cover" class="dash-cover hidden" alt="" />
+                  <div id="dash-cover-fb" class="dash-cover-fb"><span class="btn-ico" data-ico="musicNote"></span></div>
+                  <div id="dash-player-badge" class="player-badge hidden"></div>
+                </div>
+                <div class="dash-media-info">
+                  <div id="dash-song" class="dash-song ellipsis">Not Playing</div>
+                  <div id="dash-artist" class="dash-artist ellipsis">Play media to control here</div>
+                  <div class="dash-transport">
+                    <button class="tr-btn" data-media="prev_track" title="Previous"></button>
+                    <button class="tr-btn primary" id="dash-play-btn" data-media="play_pause" title="Play / Pause"></button>
+                    <button class="tr-btn" data-media="next_track" title="Next"></button>
+                    <button class="tr-btn" id="dash-lyrics-btn" title="Live Synced Lyrics"></button>
+                  </div>
+                </div>
               </div>
               <div class="dash-seek-wrap">
+                <div id="dash-seek-bar" class="seek-bar">
+                  <div id="dash-seek-fill" class="seek-fill"></div>
+                </div>
                 <div class="seek-times">
                   <span id="dash-pos">0:00</span>
                   <span id="dash-dur">0:00</span>
                 </div>
-                <div id="dash-seek-bar" class="seek-bar">
-                  <div id="dash-seek-fill" class="seek-fill"></div>
+              </div>
+              <!-- Integrated Horizontal Volume Control + Output Device Switcher -->
+              <div class="hud-vol-row">
+                <button id="vol-spk-btn" class="spk-btn" title="Click: Switch Audio Output · Right-click: Mute"></button>
+                <div id="vol-slider" class="vol-slider-h" title="Drag or scroll to adjust volume">
+                  <div id="vol-fill" class="vol-fill-h"></div>
+                </div>
+                <span id="vol-pct-tip" class="vol-pct-inline">50%</span>
+                <div id="audio-popover" class="audio-popover hidden">
+                  <div class="ap-title">Output Device</div>
+                  <div id="audio-dev-list" class="ap-list"></div>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Section 2: Recessed Calendar + Weather + 7-Day Strip + Tinted Glass Quick Triggers -->
-          <div id="dash-cal-sec" class="dash-cal bento-card bento-s2">
-            <div class="cal-top">
-              <span id="cal-month" class="cal-month">Dec</span>
-              <div id="cal-weather" class="cal-weather hidden">
-                <span id="cal-w-icon" class="w-svg"></span>
-                <span id="cal-w-temp" class="w-temp">24°</span>
-              </div>
-              <span id="cal-clock" class="cal-clock">10:00 AM</span>
+          <!-- Inline Quick Memo Bar (progressive disclosure when clicking "Quick Memo") -->
+          <form id="hud-memo-bar" class="hud-memo-bar hidden">
+            <span class="btn-ico" data-ico="memo"></span>
+            <input id="hud-memo-input" type="text" autocomplete="off" placeholder="Capture a quick memo + Enter..." />
+            <span id="hud-memo-status" class="hud-memo-status hidden">Saved</span>
+            <button type="submit" class="hud-memo-submit">Save</button>
+            <button type="button" id="hud-memo-notes" class="hud-memo-open" title="Open Full Scratchpad">Notes</button>
+          </form>
+
+          <!-- Quick Action Pills: Quick Memo, Ask Screen, Mute Voice, Minimize -->
+          <div class="hud-actions bento-s4">
+            <button id="qa-memo" class="qa-pill">
+              <span class="btn-ico" data-ico="memo"></span>
+              <span>Quick Memo</span>
+            </button>
+            <button id="qa-ask-screen" class="qa-pill accent-blue">
+              <span class="btn-ico" data-ico="screen"></span>
+              <span>Ask Screen</span>
+            </button>
+            <button id="qa-mute-voice" class="qa-pill">
+              <span id="qa-mute-ico" class="btn-ico" data-ico="mic"></span>
+              <span id="qa-mute-lbl">Mute Voice</span>
+            </button>
+            <button id="qa-minimize" class="qa-pill">
+              <span class="btn-ico" data-ico="minimize"></span>
+              <span>Minimize</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- INTERACTIVE OVERLAY: AI DROPZONE -->
+        <section id="page-dropzone" class="page hidden">
+          <div class="page-hdr">
+            <div class="dz-hdr-left">
+              <button class="nav-pill icon-pill" data-nav="dashboard"><span class="btn-ico" data-ico="back"></span><span>Home</span></button>
+              <span class="page-title">AI Dropzone</span>
+              <span id="dz-count" class="hud-micro-pill">0 files</span>
             </div>
-            <div id="cal-strip" class="cal-strip"></div>
-            <div class="quick-pills">
-              <button class="qpill amber" id="qp-timer"><span class="qp-ico" data-ico="clock"></span><span>Timer</span></button>
-              <button class="qpill slate" id="qp-mirror"><span class="qp-ico" data-ico="mirror"></span><span>Mirror</span></button>
-              <button class="qpill purple" id="qp-snip"><span class="qp-ico" data-ico="screen"></span><span>Snip</span></button>
-              <button class="qpill green" id="qp-focus"><span class="qp-ico" data-ico="focus"></span><span>Focus</span></button>
-            </div>
-            <div class="cal-event">
-              <span id="cal-ev-icon" class="ev-svg"></span>
-              <span id="cal-ev-text" class="ellipsis">No urgent events today</span>
+            <div class="hdr-right-grp">
+              <button id="btn-dz-shelf" class="nav-pill">File Shelf</button>
+              <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
             </div>
           </div>
 
-          <div id="dash-cal-div" class="v-div v-div-bento"></div>
-
-          <!-- Section 3: Recessed macOS Smart Stack Bento (Scroll or Click Dots: Tasks ↕ Controls ↕ Network ↕ System) -->
-          <div id="smart-stack" class="smart-stack bento-card bento-s3" title="Scroll to flip Smart Stack widgets">
-            <div class="ss-viewport">
-              <div id="ss-track" class="ss-track">
-                <!-- Card 0: Live Quick Tasks -->
-                <div class="ss-card">
-                  <div class="ss-hdr">
-                    <div class="ss-hdr-l">
-                      <span class="sys-svg green" data-ico="tasks"></span>
-                      <span>Tasks</span>
-                      <span id="ss-task-cnt" class="ss-badge">0</span>
-                    </div>
-                    <button id="ss-task-add-btn" class="ss-mini-btn" title="Quick add task">
-                      <span class="btn-ico" data-ico="plus"></span>
-                    </button>
-                  </div>
-                  <form id="ss-task-form" class="ss-add-form hidden">
-                    <input id="ss-task-input" type="text" autocomplete="off" placeholder="New task + Enter..." />
-                  </form>
-                  <div id="ss-task-list" class="ss-task-list"></div>
-                </div>
-
-                <!-- Card 1: macOS Control Center (2x2 Frosted Hardware Tiles) -->
-                <div class="ss-card">
-                  <div class="ss-hdr">
-                    <div class="ss-hdr-l">
-                      <span class="sys-svg cyan" data-ico="sliders"></span>
-                      <span>Controls</span>
-                    </div>
-                  </div>
-                  <div class="cc-grid">
-                    <button id="cc-mic" class="cc-tile" title="Toggle Hardware Mic Mute">
-                      <span id="cc-mic-ico" class="cc-ico"></span>
-                      <span id="cc-mic-lbl" class="cc-lbl">Mic On</span>
-                    </button>
-                    <button id="cc-audio" class="cc-tile" title="Switch Audio Output">
-                      <span class="cc-ico cyan" data-ico="speaker"></span>
-                      <span id="cc-audio-lbl" class="cc-lbl ellipsis">Audio</span>
-                    </button>
-                    <button id="cc-snip" class="cc-tile" title="Inspect Screen with AI">
-                      <span class="cc-ico purple" data-ico="screen"></span>
-                      <span class="cc-lbl">Snip AI</span>
-                    </button>
-                    <button id="cc-lock" class="cc-tile" title="Lock Windows PC">
-                      <span class="cc-ico amber" data-ico="lock"></span>
-                      <span class="cc-lbl">Lock PC</span>
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Card 2: Live Network Speed & Connected Hardware -->
-                <div class="ss-card">
-                  <div class="ss-hdr">
-                    <div class="ss-hdr-l">
-                      <span id="ss-net-ico" class="sys-svg cyan" data-ico="wifi"></span>
-                      <span>Network</span>
-                    </div>
-                    <span id="ss-net-pill" class="ss-status-dot online"></span>
-                  </div>
-                  <div class="net-metrics">
-                    <div class="net-row">
-                      <span class="net-dir cyan">↓ Down</span>
-                      <span id="ss-net-down" class="net-val">0 B/s</span>
-                    </div>
-                    <div class="net-row">
-                      <span class="net-dir green">↑ Up</span>
-                      <span id="ss-net-up" class="net-val">0 B/s</span>
-                    </div>
-                    <div class="net-foot">
-                      <span class="btn-ico amber" data-ico="battery"></span>
-                      <span id="ss-batt-foot" class="ellipsis">AC Power</span>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Card 3: System Monitor (CPU / RAM / DISK) -->
-                <div class="ss-card">
-                  <div class="ss-hdr">
-                    <div class="ss-hdr-l">
-                      <span id="sys-hdr-icon" class="sys-svg"></span>
-                      <span>System</span>
-                    </div>
-                  </div>
-                  <div class="sys-rows">
-                    <div class="sys-row">
-                      <span id="cpu-icon" class="sys-svg cyan"></span>
-                      <span class="sys-name">CPU</span>
-                      <div class="sys-bar"><div id="cpu-fill" class="sys-fill cyan"></div></div>
-                      <span id="cpu-val" class="sys-pct">12%</span>
-                    </div>
-                    <div class="sys-row">
-                      <span id="ram-icon" class="sys-svg green"></span>
-                      <span class="sys-name">RAM</span>
-                      <div class="sys-bar"><div id="ram-fill" class="sys-fill green"></div></div>
-                      <span id="ram-val" class="sys-pct">48%</span>
-                    </div>
-                    <div class="sys-row">
-                      <span id="disk-icon" class="sys-svg amber"></span>
-                      <span class="sys-name">DISK</span>
-                      <div class="sys-bar"><div id="disk-fill" class="sys-fill amber"></div></div>
-                      <span id="disk-val" class="sys-pct">61%</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
+          <div id="dz-drop-area" class="dz-drop-area">
+            <div id="dz-empty" class="dz-empty">
+              <div class="dz-empty-ico"><span class="btn-ico" data-ico="upload"></span></div>
+              <div class="dz-empty-title">Drop files, PDFs, or screenshots here</div>
+              <div class="dz-empty-sub">Choose an instant AI or Telegram action below</div>
             </div>
-            <!-- Authentic macOS Vertical Smart Stack Pager Dots -->
-            <div class="ss-dots" id="ss-dots">
-              <button class="ss-dot active" data-ss="0" title="Tasks"></button>
-              <button class="ss-dot" data-ss="1" title="Controls"></button>
-              <button class="ss-dot" data-ss="2" title="Network"></button>
-              <button class="ss-dot" data-ss="3" title="System"></button>
-            </div>
+            <div id="dz-file-list" class="dz-file-list hidden"></div>
+            <div id="dz-status" class="dz-status hidden"></div>
           </div>
 
-          <!-- Section 4: iOS Control Center Volume Capsule + Audio Output Switcher -->
-          <div class="dash-vol-col bento-s4">
-            <div id="vol-pct-tip" class="vol-pct-tip">50%</div>
-            <div id="vol-slider" class="vol-slider" title="Drag or scroll to adjust volume">
-              <div id="vol-fill" class="vol-fill"><span class="vol-cap"></span></div>
-            </div>
-            <button id="vol-spk-btn" class="spk-btn" title="Click: Switch Audio Output · Right-click: Mute"></button>
-            <!-- Audio Output Switcher Popover -->
-            <div id="audio-popover" class="audio-popover hidden">
-              <div class="ap-title">Output Device</div>
-              <div id="audio-dev-list" class="ap-list"></div>
-            </div>
+          <div class="dz-chips">
+            <button id="dz-summarize" class="dz-chip blue">
+              <span class="btn-ico" data-ico="sparkles"></span>
+              <span>Summarize</span>
+            </button>
+            <button id="dz-extract-tasks" class="dz-chip green">
+              <span class="btn-ico" data-ico="tasks"></span>
+              <span>Extract Tasks</span>
+            </button>
+            <button id="dz-telegram" class="dz-chip">
+              <span class="btn-ico" data-ico="send"></span>
+              <span>Send to Telegram</span>
+            </button>
+            <button id="dz-qr" class="dz-chip">
+              <span class="btn-ico" data-ico="qr"></span>
+              <span>QR Drop</span>
+            </button>
           </div>
+        </section>
 
-          <!-- Section 5: Unified Squircle Action Rail (Calendar/Tasks icons when music is playing + AI Chat, Tools, Hub, Pin) -->
-          <div id="dash-rail" class="dash-rail bento-s5">
-            <button class="rail-btn blue hidden" id="btn-dash-cal" title="Calendar & Weather"></button>
-            <button class="rail-btn green hidden" id="btn-dash-tasks" title="Tasks & Smart Stack"><span id="btn-dash-tasks-ico"></span><span id="tasks-rail-dot" class="rail-dot hidden"></span></button>
-            <button class="rail-btn cyan" id="btn-open-chat" title="Quick AI Chat · Right-click: VoiceOS Studio"></button>
-            <button class="rail-btn" id="btn-open-tools" title="Utility Hub · Right-click: Spotlight (Alt+Space)"></button>
-            <button class="rail-btn purple" id="btn-open-hub" title="Suggestions & Hub · Right-click: Settings"></button>
-            <button class="rail-btn" id="btn-pin" title="Pin Notch · Right-click: Settings"></button>
+        <!-- INTERACTIVE OVERLAY: PERMISSION GATE -->
+        <section id="page-permission" class="page hidden">
+          <div class="perm-hdr">
+            <div class="perm-hdr-l">
+              <span class="perm-shield"><span class="btn-ico" data-ico="shield"></span></span>
+              <span id="perm-title" class="perm-title ellipsis">Permission Required</span>
+              <span class="perm-pending-pill">Pending</span>
+            </div>
+            <span id="perm-ttl" class="perm-ttl">90s</span>
+          </div>
+          <div class="perm-card">
+            <div id="perm-summary" class="perm-summary ellipsis-2">Jarvis wants to perform a protected action.</div>
+            <div id="perm-meta" class="perm-meta">Jarvis Agent · Action Confirmation</div>
+          </div>
+          <div class="perm-actions">
+            <button id="btn-perm-cancel" class="perm-btn cancel">Cancel</button>
+            <button id="btn-perm-approve" class="perm-btn approve">Approve</button>
           </div>
         </section>
 
