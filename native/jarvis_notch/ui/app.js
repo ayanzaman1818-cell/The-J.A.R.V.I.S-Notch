@@ -2031,6 +2031,7 @@
     root.setProperty("--glass-rim", `rgba(255, 255, 255, ${bOp.toFixed(2)})`);
     root.setProperty("--glass-rim-soft", `rgba(255, 255, 255, ${Math.max(0, bOp * 0.68).toFixed(2)})`);
     root.setProperty("--accent-blue", c.accent_color);
+    root.setProperty("--accent-rgb", `${ar}, ${ag}, ${ab}`);
     root.setProperty("--vol-accent", `${ar}, ${ag}, ${ab}`);
     root.setProperty("--radius-outer", `${rad}px`);
     root.setProperty("--radius-card", `${Math.max(10, rad - 12)}px`);
@@ -2070,7 +2071,10 @@
       if (ft) ft.textContent = `${String(defMin).padStart(2, "0")}:00`;
     }
     const wBox = document.getElementById("cal-weather");
-    if (wBox && c.show_weather === false) wBox.classList.add("hidden");
+    if (wBox) {
+      const hasW = Boolean(be && be.weather && be.weather.ok && be.weather.label);
+      wBox.classList.toggle("hidden", c.show_weather === false || !hasW);
+    }
   }
 
   function syncPrefsFromBackend(prefs) {
