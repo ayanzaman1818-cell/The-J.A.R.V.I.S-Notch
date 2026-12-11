@@ -86,6 +86,134 @@ impl Default for NotchBounds {
     }
 }
 
+const VK_LWIN_CODE: u16 = 0x5B;
+const VK_RWIN_CODE: u16 = 0x5C;
+const VK_OEM_COMMA_CODE: u16 = 0xBC;
+const VK_U_CODE: u16 = 0x55;
+const VK_M_CODE: u16 = 0x4D;
+const VK_V_CODE: u16 = 0x56;
+
+#[derive(Clone, Copy, Deserialize)]
+struct HotkeySpec {
+    #[serde(default)]
+    ctrl: bool,
+    #[serde(default)]
+    alt: bool,
+    #[serde(default)]
+    shift: bool,
+    #[serde(default)]
+    win: bool,
+    #[serde(default)]
+    vk: u16,
+    #[serde(default)]
+    enabled: bool,
+}
+
+impl HotkeySpec {
+    const fn new(ctrl: bool, alt: bool, shift: bool, win: bool, vk: u16) -> Self {
+        Self {
+            ctrl,
+            alt,
+            shift,
+            win,
+            vk,
+            enabled: true,
+        }
+    }
+
+    fn matches(&self, ctrl: bool, alt: bool, shift: bool, win: bool) -> bool {
+        if !self.enabled || self.vk == 0 {
+            return false;
+        }
+        ctrl == self.ctrl
+            && alt == self.alt
+            && shift == self.shift
+            && win == self.win
+            && key_down(self.vk)
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+struct RuntimeConfig {
+    #[serde(default = "default_true")]
+    fullscreen_hide: bool,
+    #[serde(default)]
+    x_offset: f64,
+    #[serde(default = "default_dict_hold_vk")]
+    dict_hold_vk: u16,
+    #[serde(default = "default_hk_dash")]
+    dashboard: HotkeySpec,
+    #[serde(default = "default_hk_voice")]
+    voice: HotkeySpec,
+    #[serde(default = "default_hk_spot")]
+    spotlight: HotkeySpec,
+    #[serde(default = "default_hk_dict")]
+    dictate_toggle: HotkeySpec,
+    #[serde(default = "default_hk_repaste")]
+    repaste: HotkeySpec,
+    #[serde(default = "default_hk_settings")]
+    settings: HotkeySpec,
+    #[serde(default = "default_hk_dropzone")]
+    dropzone: HotkeySpec,
+    #[serde(default = "default_hk_memo")]
+    quick_memo: HotkeySpec,
+    #[serde(default = "default_hk_mute")]
+    mute_voice: HotkeySpec,
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_dict_hold_vk() -> u16 {
+    VK_RMENU
+}
+fn default_hk_dash() -> HotkeySpec {
+    HotkeySpec::new(true, false, false, false, VK_OEM_2)
+}
+fn default_hk_voice() -> HotkeySpec {
+    HotkeySpec::new(true, true, false, false, VK_SPACE)
+}
+fn default_hk_spot() -> HotkeySpec {
+    HotkeySpec::new(false, true, false, false, VK_SPACE)
+}
+fn default_hk_dict() -> HotkeySpec {
+    HotkeySpec::new(true, false, true, false, VK_D)
+}
+fn default_hk_repaste() -> HotkeySpec {
+    HotkeySpec::new(false, true, true, false, VK_Z)
+}
+fn default_hk_settings() -> HotkeySpec {
+    HotkeySpec::new(true, false, false, false, VK_OEM_COMMA_CODE)
+}
+fn default_hk_dropzone() -> HotkeySpec {
+    HotkeySpec::new(true, false, true, false, VK_U_CODE)
+}
+fn default_hk_memo() -> HotkeySpec {
+    HotkeySpec::new(true, false, true, false, VK_M_CODE)
+}
+fn default_hk_mute() -> HotkeySpec {
+    HotkeySpec::new(true, false, true, false, VK_V_CODE)
+}
+
+impl Default for RuntimeConfig {
+    fn default() -> Self {
+        Self {
+            fullscreen_hide: true,
+            x_offset: 0.0,
+            dict_hold_vk: default_dict_hold_vk(),
+            dashboard: default_hk_dash(),
+            voice: default_hk_voice(),
+            spotlight: default_hk_spot(),
+            dictate_toggle: default_hk_dict(),
+            repaste: default_hk_repaste(),
+            settings: default_hk_settings(),
+            dropzone: default_hk_dropzone(),
+            quick_memo: default_hk_memo(),
+            mute_voice: default_hk_mute(),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum IpcMsg {
@@ -97,6 +225,7 @@ enum IpcMsg {
     PlayWav { name: String },
     PickColor,
     FocusWindow,
+    SetConfig { config: RuntimeConfig },
 }
 
 enum UserEvent {
@@ -109,6 +238,7 @@ enum UserEvent {
     EvalJs(String),
     FocusWindow,
     SetIgnoreCursor(bool),
+    SetXOffset(f64),
 }
 
 fn find_repo_root() -> PathBuf {
@@ -356,12 +486,14 @@ fn main() {
     };
 
     let bounds = Arc::new(Mutex::new(NotchBounds::default()));
+    let runtime_cfg = Arc::new(Mutex::new(RuntimeConfig::default()));
     let picking_color = Arc::new(AtomicBool::new(false));
 
     // Shared CoreAudio actions triggered via IPC
     let (audio_tx, audio_rx) = std::sync::mpsc::channel::<IpcMsg>();
 
     let bounds_ipc = Arc::clone(&bounds);
+    let cfg_ipc = Arc::clone(&runtime_cfg);
     let proxy_ipc = proxy.clone();
     let pick_ipc = Arc::clone(&picking_color);
 
@@ -429,6 +561,20 @@ fn main() {
                     }
                     IpcMsg::FocusWindow => {
                         let _ = proxy_ipc.send_event(UserEvent::FocusWindow);
+                    }
+                    IpcMsg::SetConfig { config } => {
+                        let mut clamped = config;
+                        clamped.x_offset = clamped.x_offset.clamp(-300.0, 300.0);
+                        let mut offset_changed = false;
+                        if let Ok(mut c) = cfg_ipc.lock() {
+                            if (c.x_offset - clamped.x_offset).abs() > 0.5 {
+                                offset_changed = true;
+                            }
+                            *c = clamped;
+                        }
+                        if offset_changed {
+                            let _ = proxy_ipc.send_event(UserEvent::SetXOffset(clamped.x_offset));
+                        }
                     }
                     IpcMsg::PickColor => {
                         if !pick_ipc.swap(true, Ordering::SeqCst) {
@@ -521,6 +667,7 @@ fn main() {
     // Dedicated 60fps Rust Hardware & Cursor Telemetry Thread
     // -------------------------------------------------------------------------
     let bounds_bg = Arc::clone(&bounds);
+    let cfg_bg = Arc::clone(&runtime_cfg);
     let pick_bg = Arc::clone(&picking_color);
     let proxy_bg = proxy.clone();
 
@@ -543,8 +690,12 @@ fn main() {
         let mut prev_hk_spot = false;
         let mut prev_hk_dict = false;
         let mut prev_hk_repaste = false;
+        let mut prev_hk_settings = false;
+        let mut prev_hk_dropzone = false;
+        let mut prev_hk_memo = false;
+        let mut prev_hk_mute = false;
         let mut prev_esc = false;
-        let mut ralt_down_since: Option<Instant> = None;
+        let mut hold_down_since: Option<Instant> = None;
         let mut dict_hold_active = false;
         let mut prev_lock_mask: Option<u32> = None;
         let mut prev_charging: Option<bool> = None;
@@ -559,6 +710,7 @@ fn main() {
 
         loop {
             let frame_start = Instant::now();
+            let cfg = cfg_bg.lock().map(|g| *g).unwrap_or_default();
 
             // Drain any pending IPC CoreAudio commands on the COM-initialized audio thread
             while let Ok(cmd) = audio_rx.try_recv() {
@@ -577,10 +729,15 @@ fn main() {
 
             let now = Instant::now();
 
-            // Fullscreen check every 280ms with 2-sample (~560ms) hide debounce so transient
-            // OS / WacOS Genie minimize animations never make the notch blink out.
+            // Fullscreen check every 280ms with 2-sample (~560ms) hide debounce (respects user fullscreen_hide setting)
             let mut fs_change: Option<bool> = None;
-            if now.duration_since(last_fs_check) >= Duration::from_millis(280) {
+            if !cfg.fullscreen_hide {
+                fs_consec = 0;
+                if fs_hidden {
+                    fs_hidden = false;
+                    fs_change = Some(false);
+                }
+            } else if now.duration_since(last_fs_check) >= Duration::from_millis(280) {
                 last_fs_check = now;
                 let is_fs = is_primary_monitor_fullscreen(raw_hwnd);
                 if is_fs {
@@ -618,38 +775,59 @@ fn main() {
                 prev_fg = cur_fg;
             }
 
-            // Global Hotkeys (Ctrl+/, Ctrl+Alt+Space, Right-Alt Hold VoiceOS Dictation, Ctrl+Shift+D Toggle, Esc)
+            // Dynamic Global Hotkeys (fully rebindable from Settings -> Keybinds!)
             let ctrl = key_down(VK_CONTROL);
             let alt = key_down(VK_MENU);
             let shift = key_down(VK_SHIFT);
-            let ralt = key_down(VK_RMENU);
-            let hk_dash = ctrl && !alt && key_down(VK_OEM_2);
-            let hk_voice = ctrl && alt && key_down(VK_SPACE);
-            let hk_spot = alt && !ctrl && !shift && key_down(VK_SPACE);
-            let hk_dict = ctrl && shift && !alt && key_down(VK_D);
-            let hk_repaste = !ctrl && alt && shift && key_down(VK_Z);
+            let win = key_down(VK_LWIN_CODE) || key_down(VK_RWIN_CODE);
+            let hk_dash = cfg.dashboard.matches(ctrl, alt, shift, win);
+            let hk_voice = cfg.voice.matches(ctrl, alt, shift, win);
+            let hk_spot = cfg.spotlight.matches(ctrl, alt, shift, win);
+            let hk_dict = cfg.dictate_toggle.matches(ctrl, alt, shift, win);
+            let hk_repaste = cfg.repaste.matches(ctrl, alt, shift, win);
+            let hk_settings = cfg.settings.matches(ctrl, alt, shift, win);
+            let hk_dropzone = cfg.dropzone.matches(ctrl, alt, shift, win);
+            let hk_memo = cfg.quick_memo.matches(ctrl, alt, shift, win);
+            let hk_mute = cfg.mute_voice.matches(ctrl, alt, shift, win);
             let esc = key_down(VK_ESCAPE);
+
             let trigger_dash = hk_dash && !prev_hk_dash;
             let trigger_voice = hk_voice && !prev_hk_voice;
             let trigger_spot = hk_spot && !prev_hk_spot;
             let trigger_dict = hk_dict && !prev_hk_dict;
             let trigger_repaste = hk_repaste && !prev_hk_repaste;
+            let trigger_settings = hk_settings && !prev_hk_settings;
+            let trigger_dropzone = hk_dropzone && !prev_hk_dropzone;
+            let trigger_memo = hk_memo && !prev_hk_memo;
+            let trigger_mute = hk_mute && !prev_hk_mute;
             let trigger_esc = esc && !prev_esc;
+
             prev_hk_dash = hk_dash;
             prev_hk_voice = hk_voice;
             prev_hk_spot = hk_spot;
             prev_hk_dict = hk_dict;
             prev_hk_repaste = hk_repaste;
+            prev_hk_settings = hk_settings;
+            prev_hk_dropzone = hk_dropzone;
+            prev_hk_memo = hk_memo;
+            prev_hk_mute = hk_mute;
             prev_esc = esc;
 
-            // Hold Right Alt (>=135ms without Ctrl/Shift) -> VoiceOS Hold-to-Dictate / In-Place Rewrite
-            if ralt && !ctrl && !shift {
-                let started = *ralt_down_since.get_or_insert(now);
+            // Configurable Hold-to-Dictate key (>=135ms)
+            let hold_key_active = if cfg.dict_hold_vk == 0 {
+                false
+            } else if cfg.dict_hold_vk == VK_RMENU {
+                key_down(VK_RMENU) && !ctrl && !shift
+            } else {
+                key_down(cfg.dict_hold_vk) && !alt && !shift
+            };
+            if hold_key_active {
+                let started = *hold_down_since.get_or_insert(now);
                 if now.duration_since(started) >= Duration::from_millis(135) {
                     dict_hold_active = true;
                 }
             } else {
-                ralt_down_since = None;
+                hold_down_since = None;
                 dict_hold_active = false;
             }
 
@@ -730,10 +908,10 @@ fn main() {
                 prev_bt = Some(cur_bt);
             }
 
-            // Cursor position in logical DIPs relative to the virtual 920x540 center coordinate space
+            // Cursor position in logical DIPs relative to the virtual 920x540 center coordinate space (including x_offset)
             let mut pt: POINT = unsafe { zeroed() };
             unsafe { GetCursorPos(&mut pt) };
-            let mx = (pt.x as f64 / scale_factor) - virtual_x;
+            let mx = (pt.x as f64 / scale_factor) - (virtual_x + cfg.x_offset);
             let my = (pt.y as f64 / scale_factor) - win_y;
             let lbtn = key_down(VK_LBUTTON);
             let just_clicked = lbtn && !prev_lbtn;
@@ -781,6 +959,10 @@ fn main() {
                 "hkSpotlight": trigger_spot,
                 "hkDictToggle": trigger_dict,
                 "hkRepaste": trigger_repaste,
+                "hkSettings": trigger_settings,
+                "hkDropzone": trigger_dropzone,
+                "hkQuickMemo": trigger_memo,
+                "hkMuteVoice": trigger_mute,
                 "dictHold": dict_hold_active,
                 "hkEsc": trigger_esc,
                 "cpu": metrics.cpu_pct,
@@ -866,6 +1048,19 @@ fn main() {
             Event::UserEvent(UserEvent::SetIgnoreCursor(ign)) => {
                 last_ignore = ign;
                 apply_overlay_styles(raw_hwnd as HWND, ign);
+            }
+            Event::UserEvent(UserEvent::SetXOffset(x_off)) => {
+                unsafe {
+                    SetWindowPos(
+                        raw_hwnd as HWND,
+                        HWND_TOPMOST,
+                        ((virtual_x + x_off) * scale_factor).round() as i32,
+                        (win_y * scale_factor).round() as i32,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,

@@ -243,8 +243,9 @@
                 <button class="hud-ico-btn" id="btn-open-chat" title="Quick AI Chat · Right-click: VoiceOS Studio"></button>
                 <button class="hud-ico-btn" id="btn-open-dropzone" title="AI Dropzone · Drop files for AI actions"></button>
                 <button class="hud-ico-btn" id="btn-open-tools" title="Utility Hub · Right-click: Spotlight (Alt+Space)"></button>
-                <button class="hud-ico-btn" id="btn-open-hub" title="Suggestions & Hub · Right-click: Settings"></button>
-                <button class="hud-ico-btn" id="btn-pin" title="Pin Notch · Right-click: Settings"></button>
+                <button class="hud-ico-btn" id="btn-open-hub" title="Suggestions &amp; Hub"></button>
+                <button class="hud-ico-btn" id="btn-open-settings" title="Notch Settings (Ctrl+,)"></button>
+                <button class="hud-ico-btn" id="btn-pin" title="Pin Notch"></button>
               </div>
             </div>
           </header>
@@ -838,56 +839,310 @@
           <div id="spot-list" class="spot-list"></div>
         </section>
 
-        <!-- PAGE 9: NATIVE IN-NOTCH SETTINGS (Zero .env Editing!) -->
+        <!-- PAGE 9: APPLE HIG SETTINGS STUDIO (General | Customize | Keybinds | Updates) -->
         <section id="page-settings" class="page hidden">
-          <div class="page-hdr">
+          <div class="page-hdr set-top-hdr">
             <button class="nav-pill icon-pill" data-nav="dashboard"><span class="btn-ico" data-ico="back"></span><span>Home</span></button>
-            <div class="set-hdr-mid">
-              <span class="set-title">Settings</span>
-              <span id="set-ver-badge" class="set-ver-badge">v2.2.0</span>
+            <div class="seg-tabs" id="settings-tabs">
+              <button class="seg-btn active" data-stab="0">General</button>
+              <button class="seg-btn" data-stab="1">Customize</button>
+              <button class="seg-btn" data-stab="2">Keybinds</button>
+              <button class="seg-btn" data-stab="3">Updates</button>
             </div>
-            <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
+            <div class="hdr-right-grp">
+              <span id="set-ver-badge" class="set-ver-badge">v2.4.1</span>
+              <button class="nav-icon-btn" data-nav="idle" title="Close"></button>
+            </div>
           </div>
-          <div class="set-grid">
-            <div class="set-card">
-              <div class="set-sec-title">Profile & AI Keys</div>
-              <div class="set-row-2">
+
+          <!-- SETTINGS TAB 0: GENERAL (Profile, API Keys & System Toggles) -->
+          <div id="set-tab-0" class="set-tab-panel">
+            <div class="set-grid">
+              <div class="set-card">
+                <div class="set-sec-title">Profile &amp; AI Keys</div>
+                <div class="set-row-2">
+                  <label class="set-field">
+                    <span>Your Name</span>
+                    <input id="set-name" type="text" placeholder="Sir" autocomplete="off" />
+                  </label>
+                  <label class="set-field">
+                    <span>City (Weather)</span>
+                    <input id="set-loc" type="text" placeholder="Dhaka" autocomplete="off" />
+                  </label>
+                </div>
                 <label class="set-field">
-                  <span>Your Name</span>
-                  <input id="set-name" type="text" placeholder="Sir" autocomplete="off" />
+                  <div class="set-field-hdr"><span>Google Gemini API Key</span><span id="set-gem-status" class="set-key-pill">Not set</span></div>
+                  <input id="set-gemini" type="password" placeholder="Paste Gemini key (aistudio.google.com)" autocomplete="off" />
                 </label>
                 <label class="set-field">
-                  <span>City (Weather)</span>
-                  <input id="set-loc" type="text" placeholder="Dhaka" autocomplete="off" />
+                  <div class="set-field-hdr"><span>Groq API Key (Whisper Voice)</span><span id="set-groq-status" class="set-key-pill">Not set</span></div>
+                  <input id="set-groq" type="password" placeholder="Paste Groq key (console.groq.com)" autocomplete="off" />
                 </label>
+                <div class="set-save-row">
+                  <button id="btn-set-save" class="pill-action cyan sm">Save Profile &amp; Keys</button>
+                  <span id="set-save-msg" class="set-status-txt"></span>
+                </div>
               </div>
-              <label class="set-field">
-                <div class="set-field-hdr"><span>Google Gemini API Key</span><span id="set-gem-status" class="set-key-pill">Not set</span></div>
-                <input id="set-gemini" type="password" placeholder="Paste Gemini key (aistudio.google.com)" autocomplete="off" />
-              </label>
-              <label class="set-field">
-                <div class="set-field-hdr"><span>Groq API Key (Whisper Voice)</span><span id="set-groq-status" class="set-key-pill">Not set</span></div>
-                <input id="set-groq" type="password" placeholder="Paste Groq key (console.groq.com)" autocomplete="off" />
-              </label>
-              <div class="set-save-row">
-                <button id="btn-set-save" class="pill-action cyan sm">Save Profile & Keys</button>
-                <span id="set-save-msg" class="set-status-txt"></span>
+
+              <div class="set-card">
+                <div class="set-sec-title">Features &amp; System</div>
+                <div class="set-toggles">
+                  <button class="set-tog-row" data-skey="wake_word"><span>"JARVIS" Wake Word</span><span class="ios-switch" id="tog-wake_word"></span></button>
+                  <button class="set-tog-row" data-skey="live_notifs"><span>Live App Notifications</span><span class="ios-switch" id="tog-live_notifs"></span></button>
+                  <button class="set-tog-row" data-skey="duck_audio"><span>Auto-Duck Music</span><span class="ios-switch" id="tog-duck_audio"></span></button>
+                  <button class="set-tog-row" data-skey="speak_reply"><span>Spoken AI Replies</span><span class="ios-switch" id="tog-speak_reply"></span></button>
+                  <button class="set-tog-row" data-skey="startup_boot"><span>Start on Windows Boot</span><span class="ios-switch" id="tog-startup_boot"></span></button>
+                </div>
+                <div class="set-gen-foot">
+                  <span class="set-foot-note">Changes save automatically to <code>.env</code> &amp; local state.</span>
+                </div>
               </div>
             </div>
+          </div>
 
-            <div class="set-card">
-              <div class="set-sec-title">Features & System</div>
-              <div class="set-toggles">
-                <button class="set-tog-row" data-skey="wake_word"><span>"JARVIS" Wake Word</span><span class="ios-switch" id="tog-wake_word"></span></button>
-                <button class="set-tog-row" data-skey="live_notifs"><span>Live App Notifications</span><span class="ios-switch" id="tog-live_notifs"></span></button>
-                <button class="set-tog-row" data-skey="duck_audio"><span>Auto-Duck Music</span><span class="ios-switch" id="tog-duck_audio"></span></button>
-                <button class="set-tog-row" data-skey="speak_reply"><span>Spoken AI Replies</span><span class="ios-switch" id="tog-speak_reply"></span></button>
-                <button class="set-tog-row" data-skey="auto_update"><span>Auto-Update (45s)</span><span class="ios-switch" id="tog-auto_update"></span></button>
-                <button class="set-tog-row" data-skey="startup_boot"><span>Start on Windows Boot</span><span class="ios-switch" id="tog-startup_boot"></span></button>
+          <!-- SETTINGS TAB 1: FULL NOTCH CUSTOMIZATION -->
+          <div id="set-tab-1" class="set-tab-panel hidden">
+            <div class="cust-scroll">
+              <div class="cust-grid">
+                <!-- Column 1: Surface, Theme & Colors -->
+                <div class="set-card">
+                  <div class="set-sec-hdr">
+                    <span class="set-sec-title">Surface &amp; Palette</span>
+                    <span id="cust-save-msg" class="set-status-txt"></span>
+                  </div>
+
+                  <div class="cust-group">
+                    <div class="cust-lbl-row"><span>Glass Theme</span></div>
+                    <div class="cust-chips" id="cust-theme-chips">
+                      <button class="cust-chip active" data-theme="obsidian">Obsidian</button>
+                      <button class="cust-chip" data-theme="oled">Pitch OLED</button>
+                      <button class="cust-chip" data-theme="slate">Midnight</button>
+                      <button class="cust-chip" data-theme="graphite">Graphite</button>
+                    </div>
+                  </div>
+
+                  <div class="cust-group">
+                    <div class="cust-lbl-row">
+                      <span>Accent Color</span>
+                      <span id="cust-accent-hex" class="cust-val">#0A84FF</span>
+                    </div>
+                    <div class="cust-swatches" id="cust-accent-swatches">
+                      <button class="swatch-btn active" data-accent="#0A84FF" style="--sw:#0A84FF" title="Apple Blue"></button>
+                      <button class="swatch-btn" data-accent="#30D158" style="--sw:#30D158" title="Emerald Green"></button>
+                      <button class="swatch-btn" data-accent="#FF9F0A" style="--sw:#FF9F0A" title="Amber"></button>
+                      <button class="swatch-btn" data-accent="#FF453A" style="--sw:#FF453A" title="Coral Red"></button>
+                      <button class="swatch-btn" data-accent="#5E5CE6" style="--sw:#5E5CE6" title="Indigo"></button>
+                      <button class="swatch-btn" data-accent="#32ADE6" style="--sw:#32ADE6" title="Cyan"></button>
+                      <button class="swatch-btn" data-accent="#FF375F" style="--sw:#FF375F" title="Rose"></button>
+                      <label class="swatch-picker" title="Pick custom accent color">
+                        <input id="cust-accent-custom" type="color" value="#0A84FF" />
+                        <span>+</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="cust-group">
+                    <div class="cust-lbl-row">
+                      <span>Custom Surface Tint</span>
+                      <label class="cust-inline-color">
+                        <input id="cust-surface-custom" type="color" value="#0B0B0D" />
+                        <span id="cust-surface-hex" class="cust-val">#0B0B0D</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="cust-slider-row">
+                    <div class="cust-lbl-row"><span>Glass Opacity</span><span id="val-glass_opacity" class="cust-val">94%</span></div>
+                    <input id="rng-glass_opacity" class="cust-range" type="range" min="70" max="100" step="1" value="94" />
+                  </div>
+
+                  <div class="cust-slider-row">
+                    <div class="cust-lbl-row"><span>Hairline Border</span><span id="val-border_opacity" class="cust-val">12%</span></div>
+                    <input id="rng-border_opacity" class="cust-range" type="range" min="0" max="30" step="1" value="12" />
+                  </div>
+
+                  <div class="cust-slider-row">
+                    <div class="cust-lbl-row"><span>Album Art Tint</span><span id="val-album_tint" class="cust-val">100%</span></div>
+                    <input id="rng-album_tint" class="cust-range" type="range" min="0" max="100" step="5" value="100" />
+                  </div>
+                </div>
+
+                <!-- Column 2: Geometry, Motion & Behavior -->
+                <div class="set-card">
+                  <div class="set-sec-hdr">
+                    <span class="set-sec-title">Shape, Motion &amp; Behavior</span>
+                    <button id="btn-cust-reset" class="set-link-btn" title="Restore Apple HIG defaults">Reset</button>
+                  </div>
+
+                  <div class="cust-slider-row">
+                    <div class="cust-lbl-row"><span>Pill Width Scale</span><span id="val-pill_width_scale" class="cust-val">100%</span></div>
+                    <input id="rng-pill_width_scale" class="cust-range" type="range" min="80" max="130" step="2" value="100" />
+                  </div>
+
+                  <div class="cust-slider-row">
+                    <div class="cust-lbl-row"><span>Collapsed Pill Height</span><span id="val-pill_height" class="cust-val">30px</span></div>
+                    <input id="rng-pill_height" class="cust-range" type="range" min="24" max="38" step="1" value="30" />
+                  </div>
+
+                  <div class="cust-slider-row">
+                    <div class="cust-lbl-row"><span>Expanded Corner Radius</span><span id="val-corner_radius" class="cust-val">28px</span></div>
+                    <input id="rng-corner_radius" class="cust-range" type="range" min="16" max="36" step="1" value="28" />
+                  </div>
+
+                  <div class="cust-slider-row">
+                    <div class="cust-lbl-row"><span>Horizontal Offset</span><span id="val-x_offset" class="cust-val">0px</span></div>
+                    <input id="rng-x_offset" class="cust-range" type="range" min="-300" max="300" step="10" value="0" />
+                  </div>
+
+                  <div class="cust-group">
+                    <div class="cust-lbl-row"><span>Spring Motion Speed</span></div>
+                    <div class="cust-chips" id="cust-speed-chips">
+                      <button class="cust-chip" data-speed="snappy">Snappy</button>
+                      <button class="cust-chip active" data-speed="balanced">Balanced</button>
+                      <button class="cust-chip" data-speed="smooth">Smooth</button>
+                      <button class="cust-chip" data-speed="instant">Instant</button>
+                    </div>
+                  </div>
+
+                  <div class="cust-group">
+                    <div class="cust-lbl-row"><span>Default Focus Block</span></div>
+                    <div class="cust-chips" id="cust-focus-chips">
+                      <button class="cust-chip" data-fmin="15">15m</button>
+                      <button class="cust-chip active" data-fmin="25">25m</button>
+                      <button class="cust-chip" data-fmin="45">45m</button>
+                      <button class="cust-chip" data-fmin="60">60m</button>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div class="set-upd-row">
-                <button id="btn-set-upd" class="pill-action sm">Check for Updates</button>
-                <span id="set-upd-msg" class="set-status-txt"></span>
+
+              <!-- Full-Width Display & Behavior Toggles Strip -->
+              <div class="set-card cust-toggles-card">
+                <div class="set-sec-title">Display &amp; Interaction</div>
+                <div class="cust-tog-grid">
+                  <button class="cust-tog-row" data-ckey="clock_24h"><span>24-Hour Clock</span><span class="ios-switch" id="ctog-clock_24h"></span></button>
+                  <button class="cust-tog-row" data-ckey="show_weather"><span>Show Weather in HUD</span><span class="ios-switch" id="ctog-show_weather"></span></button>
+                  <button class="cust-tog-row" data-ckey="show_ambient_clock"><span>Ambient Pill Clock</span><span class="ios-switch" id="ctog-show_ambient_clock"></span></button>
+                  <button class="cust-tog-row" data-ckey="show_album_glow"><span>Album Mesh Glow</span><span class="ios-switch" id="ctog-show_album_glow"></span></button>
+                  <button class="cust-tog-row" data-ckey="fullscreen_hide"><span>Hide in Fullscreen</span><span class="ios-switch" id="ctog-fullscreen_hide"></span></button>
+                  <button class="cust-tog-row" data-ckey="auto_hide_idle"><span>Auto-Tuck When Idle</span><span class="ios-switch" id="ctog-auto_hide_idle"></span></button>
+                  <button class="cust-tog-row" data-ckey="sound_effects"><span>Sound Effects &amp; Chimes</span><span class="ios-switch" id="ctog-sound_effects"></span></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SETTINGS TAB 2: GLOBAL KEYBINDS -->
+          <div id="set-tab-2" class="set-tab-panel hidden">
+            <div class="kb-top-bar">
+              <span id="kb-hint-txt" class="kb-hint">Click any shortcut to rebind · Esc to cancel · Backspace to disable</span>
+              <div class="kb-top-right">
+                <span id="kb-status-msg" class="set-status-txt"></span>
+                <button id="btn-kb-reset" class="set-link-btn">Reset All</button>
+              </div>
+            </div>
+            <div id="kb-conflict-banner" class="kb-conflict hidden"></div>
+            <div class="kb-grid" id="kb-list">
+              <div class="kb-row">
+                <div class="kb-info"><span class="kb-name">HUD Dashboard</span><span class="kb-desc">Expand or collapse main notch</span></div>
+                <button class="kb-cap-btn" data-kb="dashboard" id="kb-btn-dashboard">Ctrl+/</button>
+              </div>
+              <div class="kb-row">
+                <div class="kb-info"><span class="kb-name">Voice Cloud Orb</span><span class="kb-desc">Open hands-free Voice Agent</span></div>
+                <button class="kb-cap-btn" data-kb="voice" id="kb-btn-voice">Ctrl+Alt+Space</button>
+              </div>
+              <div class="kb-row">
+                <div class="kb-info"><span class="kb-name">Spotlight Search</span><span class="kb-desc">Apps, math, currency &amp; AI</span></div>
+                <button class="kb-cap-btn" data-kb="spotlight" id="kb-btn-spotlight">Alt+Space</button>
+              </div>
+              <div class="kb-row">
+                <div class="kb-info"><span class="kb-name">Dictation Toggle</span><span class="kb-desc">Start / stop VoiceOS typing</span></div>
+                <button class="kb-cap-btn" data-kb="dictate_toggle" id="kb-btn-dictate_toggle">Ctrl+Shift+D</button>
+              </div>
+              <div class="kb-row">
+                <div class="kb-info"><span class="kb-name">Hold-to-Dictate Key</span><span class="kb-desc">Hold key to dictate or rewrite</span></div>
+                <select class="kb-select" id="kb-sel-dictate_hold">
+                  <option value="RightAlt">Right Alt</option>
+                  <option value="RightCtrl">Right Ctrl</option>
+                  <option value="CapsLock">Caps Lock</option>
+                  <option value="F8">F8</option>
+                  <option value="Disabled">Disabled</option>
+                </select>
+              </div>
+              <div class="kb-row">
+                <div class="kb-info"><span class="kb-name">Re-Paste Transcript</span><span class="kb-desc">Paste last VoiceOS dictation</span></div>
+                <button class="kb-cap-btn" data-kb="repaste" id="kb-btn-repaste">Alt+Shift+Z</button>
+              </div>
+              <div class="kb-row">
+                <div class="kb-info"><span class="kb-name">Open Settings</span><span class="kb-desc">Jump directly to Settings</span></div>
+                <button class="kb-cap-btn" data-kb="settings" id="kb-btn-settings">Ctrl+,</button>
+              </div>
+              <div class="kb-row">
+                <div class="kb-info"><span class="kb-name">AI Dropzone</span><span class="kb-desc">Open file drop &amp; AI actions</span></div>
+                <button class="kb-cap-btn" data-kb="dropzone" id="kb-btn-dropzone">Ctrl+Shift+U</button>
+              </div>
+              <div class="kb-row">
+                <div class="kb-info"><span class="kb-name">Quick Memo</span><span class="kb-desc">Open HUD inline memo bar</span></div>
+                <button class="kb-cap-btn" data-kb="quick_memo" id="kb-btn-quick_memo">Ctrl+Shift+M</button>
+              </div>
+              <div class="kb-row">
+                <div class="kb-info"><span class="kb-name">Mute / Unmute Voice</span><span class="kb-desc">Toggle mic &amp; wake listener</span></div>
+                <button class="kb-cap-btn" data-kb="mute_voice" id="kb-btn-mute_voice">Ctrl+Shift+V</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- SETTINGS TAB 3: UPDATES & RELEASE MANAGER -->
+          <div id="set-tab-3" class="set-tab-panel hidden">
+            <div class="upd-layout">
+              <!-- Hero Status Card -->
+              <div class="set-card upd-hero-card">
+                <div class="upd-hero-top">
+                  <div class="upd-ver-block">
+                    <div class="upd-ver-title-row">
+                      <span class="upd-app-name">The J.A.R.V.I.S Notch</span>
+                      <span id="upd-status-pill" class="upd-status-pill ok">Up to date</span>
+                    </div>
+                    <div id="upd-ver-meta" class="upd-ver-meta">Installed v2.4.1 · Latest v2.4.1 · Standalone</div>
+                  </div>
+                  <div class="upd-hero-btns">
+                    <button id="btn-set-check" class="pill-action sm">Check Now</button>
+                    <button id="btn-set-upd" class="pill-action cyan sm">Install Update</button>
+                  </div>
+                </div>
+                <div class="upd-controls-row">
+                  <button class="set-tog-row upd-auto-tog" data-skey="auto_update">
+                    <span>Auto-Update in Background</span>
+                    <span class="ios-switch" id="tog-auto_update"></span>
+                  </button>
+                  <div class="upd-iv-grp">
+                    <span class="upd-iv-lbl">Check every</span>
+                    <div class="cust-chips sm" id="upd-interval-chips">
+                      <button class="cust-chip active" data-iv="45">45s</button>
+                      <button class="cust-chip" data-iv="300">5m</button>
+                      <button class="cust-chip" data-iv="1800">30m</button>
+                      <button class="cust-chip" data-iv="0">Manual</button>
+                    </div>
+                  </div>
+                </div>
+                <div id="set-upd-msg" class="upd-feedback hidden"></div>
+              </div>
+
+              <!-- Bottom 2-Col: Release Notes + Release History -->
+              <div class="upd-bottom-grid">
+                <div class="set-card upd-notes-card">
+                  <div class="set-sec-hdr">
+                    <span id="upd-rel-title" class="set-sec-title">Latest Release Highlights</span>
+                    <button id="btn-upd-github" class="set-link-btn">View on GitHub</button>
+                  </div>
+                  <div id="upd-rel-notes" class="upd-rel-notes">Loading release notes...</div>
+                </div>
+                <div class="set-card upd-hist-card">
+                  <div class="set-sec-title">Recent Releases</div>
+                  <div id="upd-hist-list" class="upd-hist-list">
+                    <div class="upd-hist-empty">Fetching releases...</div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

@@ -176,6 +176,9 @@ class _RustNotchRuntime:
         self._permission_seq = 0
         self._permission_seen_db_token = ""
         self._permission_dismissed_tokens: set[str] = set()
+        from services.notch_pro import load_notch_preferences
+
+        self._prefs_cache: dict[str, Any] = load_notch_preferences()
 
         self._notif_watcher = WindowsNotificationWatcher(
             lambda title, body, src: self.notify(title, body, source=src),
@@ -1380,6 +1383,7 @@ class _RustNotchRuntime:
             "airdrop_files": list(self._airdrop_files),
             "airdrop_seq": self._airdrop_seq,
             "permission": self._current_permission_state(),
+            "preferences": self._prefs_cache,
         }
 
     # ------------------------------------------------------------------
@@ -1893,6 +1897,11 @@ class _RustNotchRuntime:
 
                     vs = (runtime._voiceos_cache or {}).get("settings") or {}
                     self._send_json(200, get_notch_settings(vs))
+                elif self.path == "/update-info" or self.path.startswith("/update-info?"):
+                    from services.updater import get_update_status
+
+                    refresh = "refresh=1" in self.path or "refresh=true" in self.path
+                    self._send_json(200, get_update_status(force_refresh=refresh))
                 elif self.path.startswith("/cover.png"):
                     png_b = runtime._cover_png
                     if png_b:
@@ -2092,10 +2101,11 @@ class _RustNotchRuntime:
                     self._send_json(200, {"ok": True})
                 elif self.path == "/settings":
                     from services import voiceos as voiceos_svc
-                    from services.notch_pro import save_notch_settings
+                    from services.notch_pro import load_notch_preferences, save_notch_settings
 
                     saved = save_notch_settings(data)
                     runtime._voiceos_cache = voiceos_svc.load_voiceos_state()
+                    runtime._prefs_cache = load_notch_preferences()
                     if "wake_word" in data:
                         if saved.get("wake_word"):
                             runtime._wake_listener.start()
@@ -2104,10 +2114,24 @@ class _RustNotchRuntime:
                     self._send_json(200, {"ok": True, "settings": saved})
                 elif self.path == "/check-updates":
                     from services.notch_pro import _installed_release_tag
-                    from services.updater import check_and_apply_updates_once
+                    from services.updater import check_and_apply_updates_once, get_update_status
 
-                    res = check_and_apply_updates_once()
-                    self._send_json(200, {"ok": True, **res, "version": _installed_release_tag()})
+                    force = bool(data.get("force", False))
+                    res = check_and_apply_updates_once(force=force)
+                    info = get_update_status(force_refresh=True)
+                    self._send_json(200, {"ok": True, **res, "version": _installed_release_tag(), "info": info})
+                elif self.path == "/open-url":
+                    import webbrowser
+
+                    url = str(data.get("url") or "").strip()
+                    ok = False
+                    if url.startswith("https://github.com/ayanzaman1818-cell/The-J.A.R.V.I.S-Notch"):
+                        try:
+                            webbrowser.open(url)
+                            ok = True
+                        except Exception:
+                            ok = False
+                    self._send_json(200, {"ok": ok})
                 elif self.path == "/file-qr":
                     from services.notch_pro import create_qr_drop
 

@@ -214,10 +214,123 @@ def _update_python_source(root: Path) -> bool:
     return True
 
 
-def check_and_apply_updates_once(root: Path | None = None) -> dict[str, bool]:
+_RELEASES_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases?per_page=5"
+_UPDATE_INFO_CACHE: dict[str, Any] = {}
+_UPDATE_INFO_TS = 0.0
+
+
+def _parse_ver_tuple(tag: str) -> tuple[int, ...]:
+    nums = [int(x) for x in str(tag or "").lstrip("vV").split(".") if x.isdigit()]
+    return tuple(nums) if nums else (0,)
+
+
+def _local_git_sha(root: Path) -> str:
+    if not (root / ".git").exists():
+        return ""
+    try:
+        return subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+            text=True,
+            timeout=5,
+            creationflags=_NO_WINDOW,
+        ).strip()
+    except Exception:
+        return ""
+
+
+def get_update_status(*, force_refresh: bool = False, root: Path | None = None) -> dict[str, Any]:
+    """Return installed version, latest GitHub release metadata, changelog & recent releases (cached 5m)."""
+    global _UPDATE_INFO_CACHE, _UPDATE_INFO_TS
+    base = root or config.BASE_DIR
+    tag_file = base / ".cache" / "installed_release.txt"
+    cur_ver = tag_file.read_text(encoding="utf-8", errors="ignore").strip() if tag_file.is_file() else ""
+    if not cur_ver:
+        cur_ver = "v2.4.1"
+
+    is_git = (base / ".git").exists()
+    is_dirty = _is_dirty_dev_repo(base) if is_git else False
+    cur_sha = _local_git_sha(base) if is_git else ""
+
+    now = time.time()
+    cached_remote = _UPDATE_INFO_CACHE if (not force_refresh and _UPDATE_INFO_CACHE and (now - _UPDATE_INFO_TS) < 300.0) else None
+
+    if cached_remote is None:
+        remote: dict[str, Any] = {
+            "latest_version": "",
+            "release_name": "",
+            "release_notes": "",
+            "release_url": _LATEST_RELEASE_WEB,
+            "published_at": "",
+            "has_windows_binary": False,
+            "binary_size_kb": 0,
+            "recent_releases": [],
+            "error": "",
+        }
+        try:
+            rels = _http_json(_RELEASES_API, timeout=10.0)
+            if isinstance(rels, list) and rels:
+                top = rels[0]
+                remote["latest_version"] = str(top.get("tag_name") or "").strip()
+                remote["release_name"] = str(top.get("name") or remote["latest_version"]).strip()
+                remote["release_notes"] = str(top.get("body") or "").strip()[:2400]
+                remote["release_url"] = str(top.get("html_url") or _LATEST_RELEASE_WEB).strip()
+                remote["published_at"] = str(top.get("published_at") or "").strip()
+                for asset in top.get("assets") or []:
+                    if str(asset.get("name") or "").lower() == "jarvis-notch.exe":
+                        remote["has_windows_binary"] = True
+                        remote["binary_size_kb"] = int(round(int(asset.get("size") or 0) / 1024))
+                        break
+                recent = []
+                for item in rels[:4]:
+                    recent.append(
+                        {
+                            "tag": str(item.get("tag_name") or "").strip(),
+                            "name": str(item.get("name") or item.get("tag_name") or "").strip(),
+                            "published_at": str(item.get("published_at") or "")[:10],
+                            "url": str(item.get("html_url") or _LATEST_RELEASE_WEB).strip(),
+                        }
+                    )
+                remote["recent_releases"] = recent
+        except Exception as exc:
+            # Fallback to zero-rate-limit redirect tag lookup
+            tag = _latest_release_tag(timeout=8.0)
+            if tag:
+                remote["latest_version"] = tag
+                remote["release_name"] = f"The J.A.R.V.I.S Notch {tag}"
+                remote["release_url"] = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/tag/{tag}"
+            else:
+                remote["error"] = str(exc)[:140]
+        _UPDATE_INFO_CACHE = remote
+        _UPDATE_INFO_TS = now
+        cached_remote = remote
+
+    latest = str(cached_remote.get("latest_version") or cur_ver)
+    update_available = bool(latest and _parse_ver_tuple(latest) > _parse_ver_tuple(cur_ver))
+
+    return {
+        "current_version": cur_ver,
+        "latest_version": latest,
+        "update_available": update_available,
+        "is_dev_dirty": is_dirty,
+        "install_mode": "git" if is_git else "standalone",
+        "current_commit": cur_sha,
+        "auto_update_enabled": bool(getattr(config, "AUTO_UPDATE_ENABLED", True)),
+        "release_name": cached_remote.get("release_name") or f"The J.A.R.V.I.S Notch {latest}",
+        "release_notes": cached_remote.get("release_notes") or "",
+        "release_url": cached_remote.get("release_url") or _LATEST_RELEASE_WEB,
+        "published_at": str(cached_remote.get("published_at") or "")[:10],
+        "has_windows_binary": bool(cached_remote.get("has_windows_binary", False)),
+        "binary_size_kb": int(cached_remote.get("binary_size_kb") or 0),
+        "recent_releases": list(cached_remote.get("recent_releases") or []),
+        "error": cached_remote.get("error") or "",
+        "checked_at": int(_UPDATE_INFO_TS or now),
+    }
+
+
+def check_and_apply_updates_once(root: Path | None = None, *, force: bool = False) -> dict[str, bool]:
     """Run one safe auto-update cycle. Skips automatically on dirty developer git repos."""
     base = root or config.BASE_DIR
-    if not getattr(config, "AUTO_UPDATE_ENABLED", True):
+    if not force and not getattr(config, "AUTO_UPDATE_ENABLED", True):
         return {"skipped": True, "binary": False, "source": False}
     if _is_dirty_dev_repo(base):
         log.debug("Auto-updater: dirty local git working tree detected (dev mode) — skipping auto-update.")
@@ -229,19 +342,31 @@ def check_and_apply_updates_once(root: Path | None = None) -> dict[str, bool]:
 
 
 def start_auto_updater(*, initial_delay_sec: float = 2.0, interval_sec: float = 45.0) -> None:
-    """Start the near-instant silent background auto-updater (2s on startup, then every 45s)."""
+    """Start the near-instant silent background auto-updater (respecting user interval preference)."""
     global _STARTED
-    if _STARTED or not getattr(config, "AUTO_UPDATE_ENABLED", True):
+    if _STARTED:
         return
     _STARTED = True
 
     def _loop() -> None:
         time.sleep(initial_delay_sec)
         while True:
+            sleep_sec = interval_sec
             try:
-                check_and_apply_updates_once()
+                from services.notch_pro import load_notch_preferences
+
+                pref_iv = int(load_notch_preferences().get("update_interval_sec", interval_sec))
+                if pref_iv <= 0:
+                    time.sleep(30.0)
+                    continue
+                sleep_sec = max(15.0, float(pref_iv))
+            except Exception:
+                pass
+            try:
+                if getattr(config, "AUTO_UPDATE_ENABLED", True):
+                    check_and_apply_updates_once()
             except Exception:
                 log.debug("Auto-updater cycle error", exc_info=True)
-            time.sleep(interval_sec)
+            time.sleep(sleep_sec)
 
     threading.Thread(target=_loop, name="jarvis-auto-updater", daemon=True).start()

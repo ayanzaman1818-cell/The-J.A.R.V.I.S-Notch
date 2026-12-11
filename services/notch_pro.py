@@ -132,17 +132,195 @@ def _write_env_updates(updates: dict[str, str]) -> None:
     env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
+DEFAULT_CUSTOMIZATION: dict[str, Any] = {
+    "theme": "obsidian",
+    "surface_color": "#0B0B0D",
+    "card_color": "#141418",
+    "accent_color": "#0A84FF",
+    "glass_opacity": 0.94,
+    "border_opacity": 0.12,
+    "album_tint": 1.0,
+    "pill_width_scale": 1.0,
+    "pill_height": 30,
+    "corner_radius": 28,
+    "x_offset": 0,
+    "anim_speed": "balanced",
+    "clock_24h": False,
+    "show_weather": True,
+    "show_ambient_clock": True,
+    "show_album_glow": True,
+    "fullscreen_hide": True,
+    "auto_hide_idle": False,
+    "sound_effects": True,
+    "focus_minutes": 25,
+}
+
+DEFAULT_KEYBINDS: dict[str, str] = {
+    "dashboard": "Ctrl+/",
+    "voice": "Ctrl+Alt+Space",
+    "spotlight": "Alt+Space",
+    "dictate_toggle": "Ctrl+Shift+D",
+    "dictate_hold": "RightAlt",
+    "repaste": "Alt+Shift+Z",
+    "settings": "Ctrl+,",
+    "dropzone": "Ctrl+Shift+U",
+    "quick_memo": "Ctrl+Shift+M",
+    "mute_voice": "Ctrl+Shift+V",
+}
+
+_THEME_PRESETS: dict[str, tuple[str, str]] = {
+    "obsidian": ("#0B0B0D", "#141418"),
+    "oled": ("#000000", "#0C0C0F"),
+    "slate": ("#0F111A", "#171A26"),
+    "graphite": ("#16161B", "#1E1E25"),
+}
+
+
+def _prefs_file() -> Path:
+    return config.BASE_DIR / ".cache" / "notch_preferences.json"
+
+
+def _clamp_float(val: Any, lo: float, hi: float, default: float) -> float:
+    try:
+        return max(lo, min(hi, float(val)))
+    except Exception:
+        return default
+
+
+def _clamp_int(val: Any, lo: int, hi: int, default: int) -> int:
+    try:
+        return max(lo, min(hi, int(round(float(val)))))
+    except Exception:
+        return default
+
+
+def _clean_hex(val: Any, default: str) -> str:
+    s = str(val or "").strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", s):
+        return s.upper()
+    return default
+
+
+def _sanitize_customization(raw: dict[str, Any] | None) -> dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    out = dict(DEFAULT_CUSTOMIZATION)
+    theme = str(src.get("theme", out["theme"]) or "obsidian").strip().lower()
+    if theme not in (*_THEME_PRESETS.keys(), "custom"):
+        theme = "obsidian"
+    out["theme"] = theme
+    if theme in _THEME_PRESETS and "surface_color" not in src:
+        out["surface_color"], out["card_color"] = _THEME_PRESETS[theme]
+    else:
+        default_surf, default_card = _THEME_PRESETS.get(theme, ("#0B0B0D", "#141418"))
+        out["surface_color"] = _clean_hex(src.get("surface_color"), default_surf)
+        out["card_color"] = _clean_hex(src.get("card_color"), default_card)
+    out["accent_color"] = _clean_hex(src.get("accent_color"), DEFAULT_CUSTOMIZATION["accent_color"])
+    out["glass_opacity"] = round(_clamp_float(src.get("glass_opacity", out["glass_opacity"]), 0.70, 1.0, 0.94), 2)
+    out["border_opacity"] = round(_clamp_float(src.get("border_opacity", out["border_opacity"]), 0.0, 0.30, 0.12), 2)
+    out["album_tint"] = round(_clamp_float(src.get("album_tint", out["album_tint"]), 0.0, 1.0, 1.0), 2)
+    out["pill_width_scale"] = round(_clamp_float(src.get("pill_width_scale", out["pill_width_scale"]), 0.80, 1.30, 1.0), 2)
+    out["pill_height"] = _clamp_int(src.get("pill_height", out["pill_height"]), 24, 38, 30)
+    out["corner_radius"] = _clamp_int(src.get("corner_radius", out["corner_radius"]), 16, 36, 28)
+    out["x_offset"] = _clamp_int(src.get("x_offset", out["x_offset"]), -300, 300, 0)
+    spd = str(src.get("anim_speed", out["anim_speed"]) or "balanced").strip().lower()
+    out["anim_speed"] = spd if spd in ("snappy", "balanced", "smooth", "instant") else "balanced"
+    for bkey in (
+        "clock_24h",
+        "show_weather",
+        "show_ambient_clock",
+        "show_album_glow",
+        "fullscreen_hide",
+        "auto_hide_idle",
+        "sound_effects",
+    ):
+        if bkey in src:
+            out[bkey] = bool(src[bkey])
+    fm = _clamp_int(src.get("focus_minutes", out["focus_minutes"]), 5, 120, 25)
+    out["focus_minutes"] = fm
+    return out
+
+
+def _sanitize_keybinds(raw: dict[str, Any] | None) -> dict[str, str]:
+    src = raw if isinstance(raw, dict) else {}
+    out = dict(DEFAULT_KEYBINDS)
+    for k, default_v in DEFAULT_KEYBINDS.items():
+        if k not in src:
+            continue
+        v = str(src.get(k) or "").strip()[:32]
+        if k == "dictate_hold":
+            out[k] = v if v in ("RightAlt", "RightCtrl", "CapsLock", "F8", "Disabled") else default_v
+        else:
+            out[k] = v if v else "Disabled"
+    return out
+
+
+def load_notch_preferences() -> dict[str, Any]:
+    p = _prefs_file()
+    raw: dict[str, Any] = {}
+    if p.is_file():
+        try:
+            loaded = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(loaded, dict):
+                raw = loaded
+        except Exception:
+            raw = {}
+    interval = _clamp_int(raw.get("update_interval_sec", 45), 0, 86400, 45)
+    return {
+        "customization": _sanitize_customization(raw.get("customization")),
+        "keybinds": _sanitize_keybinds(raw.get("keybinds")),
+        "update_interval_sec": interval,
+    }
+
+
+def save_notch_preferences(
+    *,
+    customization: dict[str, Any] | None = None,
+    keybinds: dict[str, Any] | None = None,
+    update_interval_sec: int | None = None,
+    reset_customization: bool = False,
+    reset_keybinds: bool = False,
+) -> dict[str, Any]:
+    cur = load_notch_preferences()
+    if reset_customization:
+        cur["customization"] = dict(DEFAULT_CUSTOMIZATION)
+    elif isinstance(customization, dict):
+        merged = dict(cur["customization"])
+        merged.update(customization)
+        if "theme" in customization and customization["theme"] in _THEME_PRESETS and "surface_color" not in customization:
+            merged["surface_color"], merged["card_color"] = _THEME_PRESETS[customization["theme"]]
+        cur["customization"] = _sanitize_customization(merged)
+
+    if reset_keybinds:
+        cur["keybinds"] = dict(DEFAULT_KEYBINDS)
+    elif isinstance(keybinds, dict):
+        merged_kb = dict(cur["keybinds"])
+        merged_kb.update(keybinds)
+        cur["keybinds"] = _sanitize_keybinds(merged_kb)
+
+    if update_interval_sec is not None:
+        cur["update_interval_sec"] = _clamp_int(update_interval_sec, 0, 86400, 45)
+
+    try:
+        p = _prefs_file()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+    except Exception:
+        log.debug("Failed writing notch_preferences.json", exc_info=True)
+    return cur
+
+
 def _installed_release_tag() -> str:
     tag_file = config.BASE_DIR / ".cache" / "installed_release.txt"
     if tag_file.is_file():
         t = tag_file.read_text(encoding="utf-8", errors="ignore").strip()
         if t:
             return t
-    return "v2.2.0"
+    return "v2.4.1"
 
 
 def get_notch_settings(voiceos_settings: dict[str, Any] | None = None) -> dict[str, Any]:
     vs = voiceos_settings or {}
+    prefs = load_notch_preferences()
     return {
         "user_name": config.USER_NAME or "Sir",
         "location": config.LOCATION or "Dhaka",
@@ -158,11 +336,16 @@ def get_notch_settings(voiceos_settings: dict[str, Any] | None = None) -> dict[s
         "speak_reply": bool(vs.get("speak_reply", True)),
         "startup_boot": is_startup_enabled(),
         "version": _installed_release_tag(),
+        "customization": prefs["customization"],
+        "keybinds": prefs["keybinds"],
+        "update_interval_sec": prefs["update_interval_sec"],
+        "default_customization": dict(DEFAULT_CUSTOMIZATION),
+        "default_keybinds": dict(DEFAULT_KEYBINDS),
     }
 
 
 def save_notch_settings(data: dict[str, Any]) -> dict[str, Any]:
-    """Persist user settings cleanly to .env, VoiceOS state, and Windows Startup."""
+    """Persist user settings cleanly to .env, VoiceOS state, notch_preferences.json, and Windows Startup."""
     from services import voiceos as voiceos_svc
 
     env_updates: dict[str, str] = {}
@@ -231,6 +414,15 @@ def save_notch_settings(data: dict[str, Any]) -> dict[str, Any]:
 
     if "startup_boot" in data:
         set_startup_enabled(bool(data["startup_boot"]))
+
+    if any(k in data for k in ("customization", "keybinds", "update_interval_sec", "reset_customization", "reset_keybinds")):
+        save_notch_preferences(
+            customization=data.get("customization") if isinstance(data.get("customization"), dict) else None,
+            keybinds=data.get("keybinds") if isinstance(data.get("keybinds"), dict) else None,
+            update_interval_sec=data.get("update_interval_sec") if "update_interval_sec" in data else None,
+            reset_customization=bool(data.get("reset_customization", False)),
+            reset_keybinds=bool(data.get("reset_keybinds", False)),
+        )
 
     st = voiceos_svc.load_voiceos_state()
     return get_notch_settings(st.get("settings") or {})

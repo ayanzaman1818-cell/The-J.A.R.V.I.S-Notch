@@ -1,16 +1,17 @@
 # The J.A.R.V.I.S Notch
 
 > [!IMPORTANT]
-> **MAJOR UPDATE (`v2.4.0`) — Apple HIG Dark-Glass Redesign, AI Dropzone & Permission Gate!**
+> **MAJOR UPDATE (`v2.4.1`) — Apple HIG Dark-Glass Redesign, Settings Studio, AI Dropzone & Permission Gate!**
 >
-> The entire Dynamic Island notch overlay has been redesigned from the ground up with **Apple Human Interface Guidelines dark-glass styling** (`#0B0B0D` translucent obsidian glass, concentric `9999px → 28px` morphing, bundled **SF Pro Display / SF Pro Text** typography, and semantic active-state accents):
+> The entire Dynamic Island notch overlay has been redesigned with **Apple Human Interface Guidelines dark-glass styling** (`#0B0B0D` translucent obsidian glass, concentric `9999px → 28px` morphing, bundled **SF Pro Display / SF Pro Text** typography, and semantic active-state accents):
+> - **New 4-Tab Settings Studio (`Ctrl+,`)**: Full live **Customization** (themes, custom glass/accent colors, opacity, pill width/height, corner radius, horizontal offset, spring speed, 24h clock, display toggles), interactive **Global Keybinds** recorder with conflict detection, and a built-in **Updates** release manager.
 > - **Refined Collapsed States**: Minimal Ambient pill (status dot, mic, clock, Wi-Fi), Focus Timer with live circular SVG progress ring, and HiDPI `#0A84FF` Voice Listening waveform.
 > - **Redesigned Expanded HUD Card**: `"Jarvis"` + semantic `Online` pill header, 2-column concentric **Focus & Study** + **Now Playing** (with integrated volume & output switcher) bento layout, inline **Quick Memo**, and 1-click **Ask Screen**, **Mute Voice**, and **Minimize** pills.
-> - **New Interactive Overlays**: Drag-and-drop **AI Dropzone** (`Summarize`, `Extract Tasks`, `Send to Telegram`, `QR Drop`) and live **Permission Gate** (`Approve` / `Cancel` for agent actions).
+> - **Interactive Overlays**: Drag-and-drop **AI Dropzone** (`Summarize`, `Extract Tasks`, `Send to Telegram`, `QR Drop`) and live **Permission Gate** (`Approve` / `Cancel` for agent actions).
 >
 > **Upgrading?** Re-run the 1-line installer below (or grab the new `jarvis-notch.exe` from [Releases](https://github.com/ayanzaman1818-cell/The-J.A.R.V.I.S-Notch/releases/latest)) to get the updated native binary immediately.
 
-## Visual Showcase (`v2.4.0` Apple HIG Dark-Glass)
+## Visual Showcase (`v2.4.1` Apple HIG Dark-Glass)
 
 ### Collapsed Pill States
 | Idle / Ambient | Live Activity / Focus Timer | Voice / Listening |
@@ -36,6 +37,12 @@
 | :---: | :---: |
 | ![AI Dropzone](assets/screenshots/notch-ai-dropzone.png) | ![Permission Gate](assets/screenshots/notch-permission-gate.png) |
 | *Drag-and-drop file actions: Summarize, Extract Tasks, Send to Telegram & QR Drop* | *Pending agent approval with TTL countdown, Approve & Cancel* |
+
+### In-Notch Settings Studio (`Ctrl+,`)
+| Full Customization | Global Keybinds | Updates Manager |
+| :---: | :---: | :---: |
+| ![Settings Customize](assets/screenshots/notch-settings-customize.png) | ![Settings Keybinds](assets/screenshots/notch-settings-keybinds.png) | ![Settings Updates](assets/screenshots/notch-settings-updates.png) |
+| *Live themes, colors, opacity, pill geometry, offset & motion* | *Click-to-record global shortcuts with conflict detection* | *Release notes, history & 1-click auto-updater* |
 
 <details>
 <summary><strong>v2.0 Architecture Highlights — 100% Native Rust GPU Notch (5 MB RAM, 655 KB Binary)</strong></summary>

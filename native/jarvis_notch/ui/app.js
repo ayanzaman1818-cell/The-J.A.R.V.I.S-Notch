@@ -48,7 +48,7 @@
     chat_active: [584, 484],
     voice: [544, 308],
     spotlight: [548, 316],
-    settings: [576, 362],
+    settings: [636, 434],
     incoming_call: [376, 66],
   };
 
@@ -124,7 +124,64 @@
     soundcloud: `<svg width="12" height="12" viewBox="0 0 24 24" fill="#ff9f0a"><path d="M10.5 17h7.3a3.2 3.2 0 0 0 .3-6.4 4.8 4.8 0 0 0-9.1-1.2V17h1.5ZM6.5 10.8V17M4 12.2V17" stroke="#ff9f0a" stroke-width="2" stroke-linecap="round"/></svg>`,
   };
 
+  const DEFAULT_CUSTOMIZATION = {
+    theme: "obsidian",
+    surface_color: "#0B0B0D",
+    card_color: "#141418",
+    accent_color: "#0A84FF",
+    glass_opacity: 0.94,
+    border_opacity: 0.12,
+    album_tint: 1.0,
+    pill_width_scale: 1.0,
+    pill_height: 30,
+    corner_radius: 28,
+    x_offset: 0,
+    anim_speed: "balanced",
+    clock_24h: false,
+    show_weather: true,
+    show_ambient_clock: true,
+    show_album_glow: true,
+    fullscreen_hide: true,
+    auto_hide_idle: false,
+    sound_effects: true,
+    focus_minutes: 25,
+  };
+
+  const DEFAULT_KEYBINDS = {
+    dashboard: "Ctrl+/",
+    voice: "Ctrl+Alt+Space",
+    spotlight: "Alt+Space",
+    dictate_toggle: "Ctrl+Shift+D",
+    dictate_hold: "RightAlt",
+    repaste: "Alt+Shift+Z",
+    settings: "Ctrl+,",
+    dropzone: "Ctrl+Shift+U",
+    quick_memo: "Ctrl+Shift+M",
+    mute_voice: "Ctrl+Shift+V",
+  };
+
+  const THEME_PRESETS = {
+    obsidian: { surface: "#0B0B0D", card: "#141418" },
+    oled: { surface: "#000000", card: "#0C0C0F" },
+    slate: { surface: "#0F111A", card: "#171A26" },
+    graphite: { surface: "#16161B", card: "#1E1E25" },
+  };
+
+  let curPrefs = {
+    customization: { ...DEFAULT_CUSTOMIZATION },
+    keybinds: { ...DEFAULT_KEYBINDS },
+    update_interval_sec: 45,
+  };
+  let lastPrefsSig = "";
+  let activeSettingsTab = 0;
+  let recordingKbKey = null;
+  let lastUpdateInfo = null;
+  let custSaveTimer = null;
+
   function ipc(obj) {
+    if (obj && obj.cmd === "play_wav" && curPrefs.customization && curPrefs.customization.sound_effects === false) {
+      return;
+    }
     try { window.ipc.postMessage(JSON.stringify(obj)); } catch (_) {}
   }
 
@@ -294,6 +351,13 @@
     state = next;
     const key = resolveSizeKey(next);
     let [tw, th] = SIZES[key] || SIZES.idle;
+    const c = curPrefs.customization || DEFAULT_CUSTOMIZATION;
+    if (!EXPANDED.has(next) && key !== "tucked") {
+      const wScale = Math.max(0.8, Math.min(1.3, Number(c.pill_width_scale) || 1.0));
+      const baseH = Math.max(24, Math.min(38, Number(c.pill_height) || 30));
+      tw = Math.round(tw * wScale);
+      th = Math.round(th + (baseH - 30));
+    }
     // Extra room for privacy dots on compact pills
     const priv = be && be.privacy;
     if (!EXPANDED.has(next) && key !== "idle" && key !== "tucked" && key !== "hover" && priv && (priv.mic || priv.cam)) {
@@ -303,6 +367,9 @@
     if (Math.abs(tw - targetW) > 0.5 || Math.abs(th - targetH) > 0.5) {
       targetW = tw;
       targetH = th;
+      if (c.anim_speed === "instant") {
+        curW = tw; curH = th; velW = 0; velH = 0;
+      }
       const isExp = EXPANDED.has(next);
       ipc({ cmd: "bounds", w: tw, h: th, expanded: isExp, pinned });
     }
@@ -325,9 +392,11 @@
     const cx = CANVAS_W * 0.5;
     const left = cx - nw * 0.5;
     const right = cx + nw * 0.5;
-    // Concentric Apple HIG silhouette: full capsule radius collapsed -> 28px outer radius expanded
+    // Concentric Apple HIG silhouette: full capsule radius collapsed -> customizable outer radius expanded
+    const c = curPrefs.customization || DEFAULT_CUSTOMIZATION;
+    const maxR = Math.max(16, Math.min(36, Number(c.corner_radius) || 28));
     const ear = Math.min(16, nh * 0.5);
-    const r = nh <= 36 ? nh * 0.5 : Math.min(28, 18 + (nh - 36) * (10 / 40));
+    const r = nh <= 40 ? nh * 0.5 : Math.min(maxR, 16 + (nh - 40) * ((maxR - 16) / 40));
     const yBot = Math.max(ear, nh - r);
     const d = `M ${left - ear} 0 Q ${left} 0 ${left} ${ear} L ${left} ${yBot} Q ${left} ${nh} ${left + r} ${nh} L ${right - r} ${nh} Q ${right} ${nh} ${right} ${yBot} L ${right} ${ear} Q ${right} 0 ${right + ear} 0 Z`;
     bgPath.setAttribute("d", d);
@@ -529,10 +598,21 @@
     const dt = Math.min(0.035, Math.max(0.001, (now - lastAnimTs) / 1000));
     lastAnimTs = now;
     // Distinct Apple expansion (lush, silky) vs brisk retraction (clean bezel tuck) spring constants
+    const cust = curPrefs.customization || DEFAULT_CUSTOMIZATION;
     const expanding = (targetH > curH + 0.5) || (targetW > curW + 0.5);
-    const omega = expanding ? 13.6 : 16.0;
-    [curW, velW] = stepCriticalSpring(curW, velW, targetW, dt, omega);
-    [curH, velH] = stepCriticalSpring(curH, velH, targetH, dt, omega);
+    const spdMap = {
+      snappy: expanding ? 19.5 : 22.0,
+      balanced: expanding ? 13.6 : 16.0,
+      smooth: expanding ? 9.4 : 11.2,
+      instant: 120.0,
+    };
+    const omega = spdMap[cust.anim_speed] || (expanding ? 13.6 : 16.0);
+    if (cust.anim_speed === "instant") {
+      curW = targetW; curH = targetH; velW = 0; velH = 0;
+    } else {
+      [curW, velW] = stepCriticalSpring(curW, velW, targetW, dt, omega);
+      [curH, velH] = stepCriticalSpring(curH, velH, targetH, dt, omega);
+    }
     updateIslandSVG(curW, curH);
 
     // Volume-compensated live WASAPI peak + real 3-band WASAPI Loopback DSP (Bass / Mids / Treble)
@@ -632,9 +712,10 @@
       glow3.setAttribute("rx", ((isLyrics ? 215 : Math.max(94, curW * 0.27)) * (1 + gTreb * 0.20)).toFixed(1));
       glow3.setAttribute("ry", ((isLyrics ? 138 : Math.max(48, curH * 1.02)) * (1 + gTreb * 0.20)).toFixed(1));
 
-      // Restrained HIG ambient opacity
+      // Restrained HIG ambient opacity (scaled by user Album Art Tint & Show Album Mesh Glow)
+      const glowMult = (cust.show_album_glow === false) ? 0 : Math.max(0, Math.min(1, Number(cust.album_tint ?? 1)));
       const baseOp = isLyrics ? 0.22 : (isDash ? 0.12 : 0.10);
-      const dynOp = Math.min(0.32, baseOp + gBass * 0.05 + gMid * 0.04 + gTreb * 0.03);
+      const dynOp = Math.min(0.32, baseOp + gBass * 0.05 + gMid * 0.04 + gTreb * 0.03) * glowMult;
       ambientGroup.setAttribute("opacity", dynOp.toFixed(3));
     }
 
@@ -786,30 +867,57 @@
       cancelNativeDictation();
     }
 
-    // Hotkeys
-    if (d.hkDash) {
-      if (EXPANDED.has(state)) setState("idle", 340);
-      else setState("dashboard", 360);
-    }
-    if (d.hkVoice) {
-      if (state === "voice") setState("idle", 340);
-      else {
-        selectVoiceTab(1);
-        setState("voice", 360);
+    // Hotkeys (suppressed while user is recording a new keybind inside Settings -> Keybinds)
+    if (!recordingKbKey) {
+      if (d.hkDash) {
+        if (EXPANDED.has(state)) setState("idle", 340);
+        else setState("dashboard", 360);
       }
-    }
-    if (d.hkSpotlight) {
-      if (state === "spotlight") setState("idle", 300);
-      else setState("spotlight", 320);
-    }
-    if (d.hkEsc && EXPANDED.has(state) && state !== "timer_done") {
-      if (state === "permission") {
-        respondPermission(false);
-      } else {
-        setState("idle", 300);
+      if (d.hkVoice) {
+        if (state === "voice") setState("idle", 340);
+        else {
+          selectVoiceTab(1);
+          setState("voice", 360);
+        }
+      }
+      if (d.hkSpotlight) {
+        if (state === "spotlight") setState("idle", 300);
+        else setState("spotlight", 320);
+      }
+      if (d.hkSettings) {
+        if (state === "settings") setState("idle", 320);
+        else setState("settings", 360);
+      }
+      if (d.hkDropzone) {
+        if (state === "dropzone") setState("idle", 320);
+        else setState("dropzone", 360);
+      }
+      if (d.hkQuickMemo) {
+        memoOpen = true;
+        setState("dashboard", 360);
+        const mb = document.getElementById("hud-memo-bar");
+        const qb = document.getElementById("qa-memo");
+        const mi = document.getElementById("hud-memo-input");
+        if (mb) mb.classList.remove("hidden");
+        if (qb) qb.classList.add("active");
+        ipc({ cmd: "focus_window" });
+        if (mi) setTimeout(() => mi.focus(), 60);
+      }
+      if (d.hkMuteVoice) {
+        voiceMutedLocal = !voiceMutedLocal;
+        ipc({ cmd: "toggle_mic_mute" });
+        apiPost("/voiceos-settings", { wake_word: !voiceMutedLocal }).then(pollBackend);
+      }
+      if (d.hkEsc && EXPANDED.has(state) && state !== "timer_done") {
+        if (state === "permission") {
+          respondPermission(false);
+        } else {
+          setState("idle", 300);
+        }
       }
     }
     if (d.clickOut && EXPANDED.has(state) && !pinned && state !== "timer_done" && state !== "permission") {
+      if (recordingKbKey) cancelKeybindCapture();
       const ap = document.getElementById("audio-popover");
       if (ap) ap.classList.add("hidden");
       setState("idle", 340);
@@ -935,7 +1043,8 @@
       const dictBe = be && be.dictate;
       const voiceRec = Boolean(be && be.voice && be.voice.recording);
       const dictShow = Boolean(dictLocalActive || voiceRec || (dictBe && dictBe.active));
-      let desired = userMinimized ? "tucked" : "idle";
+      const autoHideIdle = Boolean(curPrefs.customization && curPrefs.customization.auto_hide_idle);
+      let desired = (userMinimized || (autoHideIdle && !hovered)) ? "tucked" : "idle";
       const otpBe = be && be.otp;
       const liveActs = (be && Array.isArray(be.live_activities)) ? be.live_activities : [];
 
@@ -1035,6 +1144,9 @@
 
   function applyBackendState() {
     if (!be) return;
+    if (be.preferences && typeof be.preferences === "object") {
+      syncPrefsFromBackend(be.preferences);
+    }
     if (be.dictate && !be.dictate.active && !dictLocalActive) dictLocalPhase = "idle";
 
     // Auto-duck audio during hands-free "Hey JARVIS" command capture
@@ -1198,8 +1310,9 @@
         focusArc.setAttribute("stroke", "#30d158");
         focusArc.setAttribute("stroke-dashoffset", "157.08");
       }
-      if (focusPct) focusPct.textContent = "25m";
-      if (focusTime) focusTime.textContent = "25:00";
+      const defMin = (curPrefs.customization && curPrefs.customization.focus_minutes) || 25;
+      if (focusPct) focusPct.textContent = `${defMin}m`;
+      if (focusTime) focusTime.textContent = `${String(defMin).padStart(2, "0")}:00`;
       if (focusLbl) focusLbl.textContent = firstTaskTitle || "Deep Focus Session";
       if (focusState) {
         focusState.textContent = "Ready";
@@ -1236,7 +1349,8 @@
     // Weather & Event
     const wBox = document.getElementById("cal-weather");
     if (wBox) {
-      if (w.ok && w.label) {
+      const showW = !curPrefs.customization || curPrefs.customization.show_weather !== false;
+      if (showW && w.ok && w.label) {
         wBox.classList.remove("hidden");
         document.getElementById("cal-w-temp").textContent = w.label;
         const wMap = { clear_day: ICONS.sun, clear_night: ICONS.moon, rain: ICONS.rain };
@@ -1456,16 +1570,28 @@
   // ================= CLOCK RENDERING (AMBIENT + FOCUS PILL + EXPANDED HUD) =================
   function updateCalendarClock() {
     const now = new Date();
-    let hr = now.getHours() % 12; if (hr === 0) hr = 12;
+    const cust = curPrefs.customization || DEFAULT_CUSTOMIZATION;
+    const is24 = Boolean(cust.clock_24h);
     const min = String(now.getMinutes()).padStart(2, "0");
-    const ampm = now.getHours() >= 12 ? "PM" : "AM";
-    const compact = `${hr}:${min}`;
-    const full = `${compact} ${ampm}`;
+    let compact, full;
+    if (is24) {
+      const hr24 = String(now.getHours()).padStart(2, "0");
+      compact = `${hr24}:${min}`;
+      full = compact;
+    } else {
+      let hr = now.getHours() % 12; if (hr === 0) hr = 12;
+      const ampm = now.getHours() >= 12 ? "PM" : "AM";
+      compact = `${hr}:${min}`;
+      full = `${compact} ${ampm}`;
+    }
     const calClk = document.getElementById("cal-clock");
     const ambClk = document.getElementById("amb-clock");
     const clkNow = document.getElementById("clk-now");
     if (calClk) calClk.textContent = full;
-    if (ambClk) ambClk.textContent = compact;
+    if (ambClk) {
+      ambClk.textContent = compact;
+      ambClk.classList.toggle("hidden", cust.show_ambient_clock === false);
+    }
     if (clkNow) clkNow.textContent = compact;
   }
 
@@ -1805,16 +1931,202 @@
     pollBackend();
   }
 
-  // ================= IN-NOTCH SETTINGS PAGE =================
+  // ================= IN-NOTCH SETTINGS STUDIO (GENERAL | CUSTOMIZE | KEYBINDS | UPDATES) =================
   let curNotchSettings = {};
+
+  function hexToRgbTuple(hex) {
+    const clean = String(hex || "#0B0B0D").replace("#", "");
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) return [11, 11, 13];
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  }
+
+  function shiftHexBrightness(hex, delta) {
+    const [r, g, b] = hexToRgbTuple(hex);
+    const cl = (v) => Math.max(0, Math.min(255, Math.round(v + delta)));
+    return `#${[cl(r), cl(g), cl(b)].map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+  }
+
+  const VK_NAME_MAP = {
+    Space: 0x20, Tab: 0x09, Enter: 0x0D, Backspace: 0x08, Delete: 0x2E, Insert: 0x2D,
+    Home: 0x24, End: 0x23, PageUp: 0x21, PageDown: 0x22,
+    Up: 0x26, Down: 0x28, Left: 0x25, Right: 0x27,
+    "/": 0xBF, ",": 0xBC, ".": 0xBE, ";": 0xBA, "'": 0xDE,
+    "[": 0xDB, "]": 0xDD, "\\": 0xDC, "-": 0xBD, "=": 0xBB, "`": 0xC0,
+    RightAlt: 0xA5, RightCtrl: 0xA3, CapsLock: 0x14,
+  };
+  for (let i = 1; i <= 12; i++) VK_NAME_MAP[`F${i}`] = 0x6F + i;
+
+  function keyTokenToVk(tok) {
+    const t = String(tok || "").trim();
+    if (!t || t.toLowerCase() === "disabled") return 0;
+    if (VK_NAME_MAP[t] !== undefined) return VK_NAME_MAP[t];
+    if (t.length === 1) {
+      const code = t.toUpperCase().charCodeAt(0);
+      if ((code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5A)) return code;
+    }
+    return 0;
+  }
+
+  function comboToRustSpec(combo) {
+    const raw = String(combo || "").trim();
+    if (!raw || raw.toLowerCase() === "disabled") {
+      return { ctrl: false, alt: false, shift: false, win: false, vk: 0, enabled: false };
+    }
+    const parts = raw.split("+").map((p) => p.trim()).filter(Boolean);
+    let ctrl = false, alt = false, shift = false, win = false, vk = 0;
+    for (const p of parts) {
+      const lp = p.toLowerCase();
+      if (lp === "ctrl" || lp === "control") ctrl = true;
+      else if (lp === "alt") alt = true;
+      else if (lp === "shift") shift = true;
+      else if (lp === "win" || lp === "meta" || lp === "super") win = true;
+      else vk = keyTokenToVk(p);
+    }
+    return { ctrl, alt, shift, win, vk, enabled: vk > 0 };
+  }
+
+  function pushRustConfig() {
+    const c = curPrefs.customization || DEFAULT_CUSTOMIZATION;
+    const kb = curPrefs.keybinds || DEFAULT_KEYBINDS;
+    const holdVk = kb.dictate_hold === "Disabled" ? 0 : (keyTokenToVk(kb.dictate_hold) || 0xA5);
+    ipc({
+      cmd: "set_config",
+      config: {
+        fullscreen_hide: c.fullscreen_hide !== false,
+        x_offset: Number(c.x_offset || 0),
+        dict_hold_vk: holdVk,
+        dashboard: comboToRustSpec(kb.dashboard),
+        voice: comboToRustSpec(kb.voice),
+        spotlight: comboToRustSpec(kb.spotlight),
+        dictate_toggle: comboToRustSpec(kb.dictate_toggle),
+        repaste: comboToRustSpec(kb.repaste),
+        settings: comboToRustSpec(kb.settings),
+        dropzone: comboToRustSpec(kb.dropzone),
+        quick_memo: comboToRustSpec(kb.quick_memo),
+        mute_voice: comboToRustSpec(kb.mute_voice),
+      },
+    });
+  }
+
+  function applyCustomization(cust) {
+    const c = { ...DEFAULT_CUSTOMIZATION, ...(cust || {}) };
+    curPrefs.customization = c;
+    const root = document.documentElement.style;
+    const [sr, sg, sb] = hexToRgbTuple(c.surface_color);
+    const [cr, cg, cb] = hexToRgbTuple(c.card_color);
+    const [ar, ag, ab] = hexToRgbTuple(c.accent_color);
+    const op = Math.max(0.7, Math.min(1, Number(c.glass_opacity ?? 0.94)));
+    const bOp = Math.max(0, Math.min(0.3, Number(c.border_opacity ?? 0.12)));
+    const rad = Math.max(16, Math.min(36, Number(c.corner_radius ?? 28)));
+
+    root.setProperty("--bg-oled", c.surface_color);
+    root.setProperty("--surface-base", `rgba(${sr}, ${sg}, ${sb}, ${op.toFixed(2)})`);
+    root.setProperty("--surface-card", c.card_color);
+    root.setProperty("--surface-card-glass", `rgba(${cr}, ${cg}, ${cb}, ${Math.min(0.95, op - 0.04).toFixed(2)})`);
+    root.setProperty("--glass-bg", `rgba(${cr}, ${cg}, ${cb}, ${Math.min(0.94, op - 0.06).toFixed(2)})`);
+    root.setProperty("--glass-rim", `rgba(255, 255, 255, ${bOp.toFixed(2)})`);
+    root.setProperty("--glass-rim-soft", `rgba(255, 255, 255, ${Math.max(0, bOp * 0.68).toFixed(2)})`);
+    root.setProperty("--accent-blue", c.accent_color);
+    root.setProperty("--vol-accent", `${ar}, ${ag}, ${ab}`);
+    root.setProperty("--radius-outer", `${rad}px`);
+    root.setProperty("--radius-card", `${Math.max(10, rad - 12)}px`);
+
+    if (bgPath) {
+      bgPath.setAttribute("fill", c.surface_color);
+      bgPath.setAttribute("fill-opacity", op.toFixed(2));
+    }
+    if (rimPath) {
+      rimPath.setAttribute("stroke", `rgba(255, 255, 255, ${bOp.toFixed(2)})`);
+    }
+    updateIslandSVG(curW, curH);
+    updateCalendarClock();
+
+    // Update tooltip hints to reflect active custom keybinds
+    const kb = curPrefs.keybinds || DEFAULT_KEYBINDS;
+    const spotHint = document.querySelector(".spot-kbd");
+    if (spotHint && kb.spotlight) spotHint.textContent = kb.spotlight;
+    const setBtn = document.getElementById("btn-open-settings");
+    if (setBtn && kb.settings) setBtn.title = `Notch Settings (${kb.settings})`;
+
+    // Recompute collapsed pill dimensions if currently collapsed
+    if (!EXPANDED.has(state) && state !== "tucked") {
+      const key = resolveSizeKey(state);
+      let [tw, th] = SIZES[key] || SIZES.idle;
+      tw = Math.round(tw * Math.max(0.8, Math.min(1.3, Number(c.pill_width_scale) || 1.0)));
+      th = Math.round(th + (Math.max(24, Math.min(38, Number(c.pill_height) || 30)) - 30));
+      targetW = tw;
+      targetH = th;
+      ipc({ cmd: "bounds", w: tw, h: th, expanded: false, pinned });
+    }
+    if (be && !be.clock?.active) {
+      const defMin = c.focus_minutes || 25;
+      const fp = document.getElementById("hud-focus-pct");
+      const ft = document.getElementById("hud-focus-time");
+      if (fp) fp.textContent = `${defMin}m`;
+      if (ft) ft.textContent = `${String(defMin).padStart(2, "0")}:00`;
+    }
+    const wBox = document.getElementById("cal-weather");
+    if (wBox && c.show_weather === false) wBox.classList.add("hidden");
+  }
+
+  function syncPrefsFromBackend(prefs) {
+    if (!prefs || typeof prefs !== "object") return;
+    const sig = JSON.stringify(prefs);
+    if (sig === lastPrefsSig) return;
+    lastPrefsSig = sig;
+    curPrefs = {
+      customization: { ...DEFAULT_CUSTOMIZATION, ...(prefs.customization || {}) },
+      keybinds: { ...DEFAULT_KEYBINDS, ...(prefs.keybinds || {}) },
+      update_interval_sec: prefs.update_interval_sec ?? 45,
+    };
+    applyCustomization(curPrefs.customization);
+    pushRustConfig();
+    if (state === "settings") {
+      syncCustomizationUI();
+      syncKeybindsUI();
+      syncUpdateIntervalUI();
+    }
+  }
+
+  function selectSettingsTab(idx) {
+    if (recordingKbKey) cancelKeybindCapture();
+    activeSettingsTab = Math.max(0, Math.min(3, Number(idx) || 0));
+    document.querySelectorAll("#settings-tabs .seg-btn").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.stab) === activeSettingsTab);
+    });
+    for (let i = 0; i < 4; i++) {
+      const p = document.getElementById(`set-tab-${i}`);
+      if (p) p.classList.toggle("hidden", i !== activeSettingsTab);
+    }
+    if (activeSettingsTab === 1) syncCustomizationUI();
+    if (activeSettingsTab === 2) syncKeybindsUI();
+    if (activeSettingsTab === 3) loadUpdateInfo(false);
+  }
+
   async function loadSettingsPage() {
     try {
       const r = await fetch(`${API}/settings`);
       if (!r.ok) return;
       curNotchSettings = await r.json();
+      if (curNotchSettings.customization || curNotchSettings.keybinds) {
+        syncPrefsFromBackend({
+          customization: curNotchSettings.customization,
+          keybinds: curNotchSettings.keybinds,
+          update_interval_sec: curNotchSettings.update_interval_sec,
+        });
+      }
       syncSettingsUI(curNotchSettings);
+      syncCustomizationUI();
+      syncKeybindsUI();
+      syncUpdateIntervalUI();
+      if (activeSettingsTab === 3) loadUpdateInfo(false);
     } catch (_) {}
   }
+
   function syncSettingsUI(s) {
     const verEl = document.getElementById("set-ver-badge");
     if (verEl && s.version) verEl.textContent = s.version;
@@ -1836,6 +2148,257 @@
       const sw = document.getElementById(`tog-${k}`);
       if (sw) sw.classList.toggle("on", Boolean(s[k]));
     }
+  }
+
+  function syncCustomizationUI() {
+    const c = curPrefs.customization || DEFAULT_CUSTOMIZATION;
+    document.querySelectorAll("#cust-theme-chips .cust-chip").forEach((b) => {
+      b.classList.toggle("active", b.dataset.theme === c.theme);
+    });
+    const accUpper = String(c.accent_color || "#0A84FF").toUpperCase();
+    document.querySelectorAll("#cust-accent-swatches .swatch-btn").forEach((b) => {
+      b.classList.toggle("active", (b.dataset.accent || "").toUpperCase() === accUpper);
+    });
+    const accHex = document.getElementById("cust-accent-hex");
+    if (accHex) accHex.textContent = accUpper;
+    const accPicker = document.getElementById("cust-accent-custom");
+    if (accPicker) accPicker.value = accUpper;
+
+    const surfUpper = String(c.surface_color || "#0B0B0D").toUpperCase();
+    const surfHex = document.getElementById("cust-surface-hex");
+    if (surfHex) surfHex.textContent = surfUpper;
+    const surfPicker = document.getElementById("cust-surface-custom");
+    if (surfPicker) surfPicker.value = surfUpper;
+
+    const setRange = (key, rawVal, label) => {
+      const rng = document.getElementById(`rng-${key}`);
+      const val = document.getElementById(`val-${key}`);
+      if (rng) rng.value = String(rawVal);
+      if (val) val.textContent = label;
+    };
+    setRange("glass_opacity", Math.round((c.glass_opacity ?? 0.94) * 100), `${Math.round((c.glass_opacity ?? 0.94) * 100)}%`);
+    setRange("border_opacity", Math.round((c.border_opacity ?? 0.12) * 100), `${Math.round((c.border_opacity ?? 0.12) * 100)}%`);
+    setRange("album_tint", Math.round((c.album_tint ?? 1.0) * 100), `${Math.round((c.album_tint ?? 1.0) * 100)}%`);
+    setRange("pill_width_scale", Math.round((c.pill_width_scale ?? 1.0) * 100), `${Math.round((c.pill_width_scale ?? 1.0) * 100)}%`);
+    setRange("pill_height", c.pill_height ?? 30, `${c.pill_height ?? 30}px`);
+    setRange("corner_radius", c.corner_radius ?? 28, `${c.corner_radius ?? 28}px`);
+    setRange("x_offset", c.x_offset ?? 0, `${(c.x_offset ?? 0) > 0 ? "+" : ""}${c.x_offset ?? 0}px`);
+
+    document.querySelectorAll("#cust-speed-chips .cust-chip").forEach((b) => {
+      b.classList.toggle("active", b.dataset.speed === (c.anim_speed || "balanced"));
+    });
+    document.querySelectorAll("#cust-focus-chips .cust-chip").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.fmin) === Number(c.focus_minutes || 25));
+    });
+    for (const k of ["clock_24h", "show_weather", "show_ambient_clock", "show_album_glow", "fullscreen_hide", "auto_hide_idle", "sound_effects"]) {
+      const sw = document.getElementById(`ctog-${k}`);
+      if (sw) sw.classList.toggle("on", Boolean(c[k]));
+    }
+  }
+
+  function updateCustomization(patch, immediate = false) {
+    const merged = { ...curPrefs.customization, ...patch };
+    applyCustomization(merged);
+    syncCustomizationUI();
+    pushRustConfig();
+    lastPrefsSig = JSON.stringify(curPrefs);
+    clearTimeout(custSaveTimer);
+    const persist = async () => {
+      const res = await apiPost("/settings", { customization: curPrefs.customization });
+      if (res && res.settings) {
+        curNotchSettings = res.settings;
+        const m = document.getElementById("cust-save-msg");
+        if (m) { m.textContent = "Saved"; setTimeout(() => { if (m.textContent === "Saved") m.textContent = ""; }, 1200); }
+      }
+    };
+    if (immediate) persist();
+    else custSaveTimer = setTimeout(persist, 160);
+  }
+
+  // --- KEYBINDS ENGINE & INTERACTIVE SHORTCUT RECORDER ---
+  function detectKeybindConflicts() {
+    const kb = curPrefs.keybinds || DEFAULT_KEYBINDS;
+    const seen = {};
+    const conflicts = new Set();
+    for (const [k, val] of Object.entries(kb)) {
+      if (k === "dictate_hold" || !val || val === "Disabled") continue;
+      const norm = val.toLowerCase();
+      if (seen[norm]) {
+        conflicts.add(k);
+        conflicts.add(seen[norm]);
+      } else {
+        seen[norm] = k;
+      }
+    }
+    return conflicts;
+  }
+
+  function syncKeybindsUI() {
+    const kb = curPrefs.keybinds || DEFAULT_KEYBINDS;
+    const conflicts = detectKeybindConflicts();
+    document.querySelectorAll(".kb-cap-btn").forEach((btn) => {
+      const key = btn.dataset.kb;
+      const val = kb[key] || "Disabled";
+      const isRec = recordingKbKey === key;
+      btn.textContent = isRec ? "Press keys..." : val;
+      btn.classList.toggle("recording", isRec);
+      btn.classList.toggle("disabled", !isRec && val === "Disabled");
+      btn.classList.toggle("conflict", !isRec && conflicts.has(key));
+    });
+    const sel = document.getElementById("kb-sel-dictate_hold");
+    if (sel) sel.value = kb.dictate_hold || "RightAlt";
+    const banner = document.getElementById("kb-conflict-banner");
+    if (banner) {
+      if (conflicts.size > 0) {
+        banner.textContent = "Duplicate keybind detected — two actions share the same shortcut.";
+        banner.classList.remove("hidden");
+      } else {
+        banner.classList.add("hidden");
+      }
+    }
+  }
+
+  function startKeybindCapture(key) {
+    recordingKbKey = key;
+    ipc({ cmd: "focus_window" });
+    syncKeybindsUI();
+  }
+
+  function cancelKeybindCapture() {
+    recordingKbKey = null;
+    syncKeybindsUI();
+  }
+
+  function normalizeDomKeyEvent(e) {
+    const modOnly = new Set(["Control", "Shift", "Alt", "Meta"]);
+    if (modOnly.has(e.key)) return null;
+    const parts = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.metaKey) parts.push("Win");
+    let mainKey = "";
+    const code = e.code || "";
+    if (code === "Space" || e.key === " ") mainKey = "Space";
+    else if (/^Key[A-Z]$/.test(code)) mainKey = code.slice(3);
+    else if (/^Digit[0-9]$/.test(code)) mainKey = code.slice(5);
+    else if (/^F([1-9]|1[0-2])$/.test(code)) mainKey = code;
+    else if (code === "Slash") mainKey = "/";
+    else if (code === "Comma") mainKey = ",";
+    else if (code === "Period") mainKey = ".";
+    else if (code === "Semicolon") mainKey = ";";
+    else if (code === "Quote") mainKey = "'";
+    else if (code === "BracketLeft") mainKey = "[";
+    else if (code === "BracketRight") mainKey = "]";
+    else if (code === "Backslash") mainKey = "\\";
+    else if (code === "Minus") mainKey = "-";
+    else if (code === "Equal") mainKey = "=";
+    else if (code === "Backquote") mainKey = "`";
+    else if (code === "ArrowUp") mainKey = "Up";
+    else if (code === "ArrowDown") mainKey = "Down";
+    else if (code === "ArrowLeft") mainKey = "Left";
+    else if (code === "ArrowRight") mainKey = "Right";
+    else if (["Tab", "Enter", "Home", "End", "PageUp", "PageDown", "Insert", "Delete"].includes(code)) mainKey = code;
+    if (!mainKey) return null;
+    // Require at least one modifier unless it's an F1-F12 function key
+    if (parts.length === 0 && !/^F([1-9]|1[0-2])$/.test(mainKey)) return null;
+    parts.push(mainKey);
+    return parts.join("+");
+  }
+
+  async function saveKeybindPatch(patch) {
+    curPrefs.keybinds = { ...curPrefs.keybinds, ...patch };
+    lastPrefsSig = JSON.stringify(curPrefs);
+    syncKeybindsUI();
+    pushRustConfig();
+    const res = await apiPost("/settings", { keybinds: curPrefs.keybinds });
+    if (res && res.settings) curNotchSettings = res.settings;
+    const m = document.getElementById("kb-status-msg");
+    if (m) { m.textContent = "Saved"; setTimeout(() => { if (m.textContent === "Saved") m.textContent = ""; }, 1400); }
+  }
+
+  // --- UPDATES MANAGER ---
+  function syncUpdateIntervalUI() {
+    const iv = Number(curPrefs.update_interval_sec ?? 45);
+    document.querySelectorAll("#upd-interval-chips .cust-chip").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.iv) === iv);
+    });
+  }
+
+  function renderUpdateInfo(info) {
+    if (!info || typeof info !== "object") return;
+    lastUpdateInfo = info;
+    const verBadge = document.getElementById("set-ver-badge");
+    if (verBadge && info.current_version) verBadge.textContent = info.current_version;
+
+    const pill = document.getElementById("upd-status-pill");
+    if (pill) {
+      if (info.is_dev_dirty) {
+        pill.textContent = "Dev Tree";
+        pill.className = "upd-status-pill warn";
+      } else if (info.update_available) {
+        pill.textContent = `${info.latest_version} Available`;
+        pill.className = "upd-status-pill avail";
+      } else {
+        pill.textContent = "Up to date";
+        pill.className = "upd-status-pill ok";
+      }
+    }
+
+    const meta = document.getElementById("upd-ver-meta");
+    if (meta) {
+      const modeStr = info.install_mode === "git"
+        ? `Git${info.current_commit ? ` (${info.current_commit})` : ""}`
+        : "Standalone";
+      const binStr = info.binary_size_kb ? ` · ${info.binary_size_kb} KB binary` : "";
+      meta.textContent = `Installed ${info.current_version || "v2.4.1"} · Latest ${info.latest_version || "v2.4.1"} · ${modeStr}${binStr}`;
+    }
+
+    const relTitle = document.getElementById("upd-rel-title");
+    if (relTitle) {
+      relTitle.textContent = info.release_name
+        ? `${info.release_name}${info.published_at ? ` · ${info.published_at}` : ""}`
+        : "Latest Release Highlights";
+    }
+
+    const notesEl = document.getElementById("upd-rel-notes");
+    if (notesEl) {
+      if (info.release_notes) {
+        notesEl.textContent = info.release_notes.replace(/^#{1,4}\s*/gm, "").replace(/\*\*/g, "").trim();
+      } else if (info.error) {
+        notesEl.textContent = `Could not reach GitHub Releases (${info.error}).`;
+      } else {
+        notesEl.textContent = "No release notes available for this version.";
+      }
+    }
+
+    const histEl = document.getElementById("upd-hist-list");
+    if (histEl) {
+      const list = Array.isArray(info.recent_releases) ? info.recent_releases : [];
+      histEl.innerHTML = "";
+      if (!list.length) {
+        histEl.innerHTML = `<div class="upd-hist-empty">No recent releases loaded.</div>`;
+      } else {
+        for (const rel of list) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "upd-hist-item";
+          btn.title = rel.name || rel.tag;
+          btn.innerHTML = `<span class="upd-hist-tag">${escapeHtml(rel.tag)}</span><span class="upd-hist-date">${escapeHtml(rel.published_at || "")}</span>`;
+          btn.onclick = () => apiPost("/open-url", { url: rel.url });
+          histEl.appendChild(btn);
+        }
+      }
+    }
+  }
+
+  async function loadUpdateInfo(forceRefresh = false) {
+    try {
+      const r = await fetch(`${API}/update-info${forceRefresh ? "?refresh=1" : ""}`);
+      if (!r.ok) return;
+      const info = await r.json();
+      renderUpdateInfo(info);
+    } catch (_) {}
   }
 
   // ================= WEBCAM MIRROR =================
@@ -2161,6 +2724,7 @@
     setHtmlIf("btn-open-dropzone", ICONS.upload);
     setHtmlIf("btn-open-tools", ICONS.bento);
     setHtmlIf("btn-open-hub", ICONS.hub);
+    setHtmlIf("btn-open-settings", ICONS.gear);
     setHtmlIf("btn-pin", ICONS.pin);
     setHtmlIf("vol-spk-btn", ICONS.speakerMid);
     setHtmlIf("call-phone-svg", ICONS.phone);
@@ -2239,7 +2803,10 @@
     document.getElementById("qp-timer").onclick = () => { selectToolTab(3); setState("tools", 360); };
     document.getElementById("qp-focus").onclick = () => {
       if (be && be.clock && be.clock.active) apiPost("/timer-stop");
-      else apiPost("/timer-start", { seconds: 1500, label: "Focus Session" });
+      else {
+        const mins = (curPrefs.customization && curPrefs.customization.focus_minutes) || 25;
+        apiPost("/timer-start", { seconds: mins * 60, label: "Focus Session" });
+      }
       setTimeout(pollBackend, 120);
     };
     const tasksJump = document.getElementById("btn-focus-tasks-jump");
@@ -2283,6 +2850,8 @@
     document.getElementById("btn-open-tools").oncontextmenu = (e) => { e.preventDefault(); setState("spotlight", 320); };
     document.getElementById("btn-open-hub").onclick = () => setState("suggestions", 440);
     document.getElementById("btn-open-hub").oncontextmenu = (e) => { e.preventDefault(); setState("settings", 360); };
+    const btnSet = document.getElementById("btn-open-settings");
+    if (btnSet) btnSet.onclick = () => setState("settings", 360);
     document.getElementById("btn-pin").oncontextmenu = (e) => { e.preventDefault(); setState("settings", 360); };
     document.getElementById("btn-pin").onclick = () => {
       pinned = !pinned;
@@ -2796,7 +3365,10 @@
       });
     }
 
-    // In-Notch Settings Page bindings
+    // In-Notch Settings Studio bindings (General | Customize | Keybinds | Updates)
+    document.querySelectorAll("#settings-tabs .seg-btn").forEach((btn) => {
+      btn.onclick = () => selectSettingsTab(Number(btn.dataset.stab));
+    });
     for (const id of ["set-name", "set-loc", "set-gemini", "set-groq"]) {
       const el = document.getElementById(id);
       if (el) el.addEventListener("focus", () => ipc({ cmd: "focus_window" }));
@@ -2838,20 +3410,183 @@
         pollBackend();
       };
     }
-    const setUpdBtn = document.getElementById("btn-set-upd");
-    if (setUpdBtn) {
-      setUpdBtn.onclick = async () => {
-        const m = document.getElementById("set-upd-msg");
-        if (m) m.textContent = "Checking...";
-        const res = await apiPost("/check-updates", {});
-        if (m) {
-          m.textContent = (res && (res.binary || res.source))
-            ? "Updated! Reloading..."
-            : (res && res.skipped ? "Dev mode (local)" : "Up to date");
-          setTimeout(() => (m.textContent = ""), 3000);
+
+    // Tab 1: Full Customization controls
+    document.querySelectorAll("#cust-theme-chips .cust-chip").forEach((b) => {
+      b.onclick = () => {
+        const t = b.dataset.theme;
+        const preset = THEME_PRESETS[t] || THEME_PRESETS.obsidian;
+        updateCustomization({ theme: t, surface_color: preset.surface, card_color: preset.card }, true);
+      };
+    });
+    document.querySelectorAll("#cust-accent-swatches .swatch-btn").forEach((b) => {
+      b.onclick = () => updateCustomization({ accent_color: b.dataset.accent }, true);
+    });
+    const accPicker = document.getElementById("cust-accent-custom");
+    if (accPicker) {
+      accPicker.addEventListener("input", () => updateCustomization({ accent_color: accPicker.value.toUpperCase() }));
+    }
+    const surfPicker = document.getElementById("cust-surface-custom");
+    if (surfPicker) {
+      surfPicker.addEventListener("input", () => {
+        const hex = surfPicker.value.toUpperCase();
+        updateCustomization({ theme: "custom", surface_color: hex, card_color: shiftHexBrightness(hex, 11) });
+      });
+    }
+    const bindRange = (key, transform) => {
+      const el = document.getElementById(`rng-${key}`);
+      if (!el) return;
+      el.addEventListener("input", () => updateCustomization({ [key]: transform(Number(el.value)) }));
+    };
+    bindRange("glass_opacity", (v) => +(v / 100).toFixed(2));
+    bindRange("border_opacity", (v) => +(v / 100).toFixed(2));
+    bindRange("album_tint", (v) => +(v / 100).toFixed(2));
+    bindRange("pill_width_scale", (v) => +(v / 100).toFixed(2));
+    bindRange("pill_height", (v) => Math.round(v));
+    bindRange("corner_radius", (v) => Math.round(v));
+    bindRange("x_offset", (v) => Math.round(v));
+
+    document.querySelectorAll("#cust-speed-chips .cust-chip").forEach((b) => {
+      b.onclick = () => updateCustomization({ anim_speed: b.dataset.speed }, true);
+    });
+    document.querySelectorAll("#cust-focus-chips .cust-chip").forEach((b) => {
+      b.onclick = () => updateCustomization({ focus_minutes: Number(b.dataset.fmin) || 25 }, true);
+    });
+    document.querySelectorAll(".cust-tog-row").forEach((row) => {
+      row.onclick = () => {
+        const key = row.dataset.ckey;
+        const cur = Boolean((curPrefs.customization || DEFAULT_CUSTOMIZATION)[key]);
+        updateCustomization({ [key]: !cur }, true);
+      };
+    });
+    const custResetBtn = document.getElementById("btn-cust-reset");
+    if (custResetBtn) {
+      custResetBtn.onclick = async () => {
+        applyCustomization({ ...DEFAULT_CUSTOMIZATION });
+        syncCustomizationUI();
+        pushRustConfig();
+        const res = await apiPost("/settings", { reset_customization: true });
+        if (res && res.settings) {
+          curNotchSettings = res.settings;
+          syncPrefsFromBackend({
+            customization: res.settings.customization,
+            keybinds: res.settings.keybinds,
+            update_interval_sec: res.settings.update_interval_sec,
+          });
+        }
+        const m = document.getElementById("cust-save-msg");
+        if (m) { m.textContent = "Reset!"; setTimeout(() => (m.textContent = ""), 1400); }
+      };
+    }
+
+    // Tab 2: Global Keybinds interactive recorder
+    document.querySelectorAll(".kb-cap-btn").forEach((btn) => {
+      btn.onclick = () => {
+        const key = btn.dataset.kb;
+        if (recordingKbKey === key) cancelKeybindCapture();
+        else startKeybindCapture(key);
+      };
+    });
+    const holdSel = document.getElementById("kb-sel-dictate_hold");
+    if (holdSel) {
+      holdSel.addEventListener("change", () => saveKeybindPatch({ dictate_hold: holdSel.value }));
+    }
+    const kbResetBtn = document.getElementById("btn-kb-reset");
+    if (kbResetBtn) {
+      kbResetBtn.onclick = async () => {
+        cancelKeybindCapture();
+        curPrefs.keybinds = { ...DEFAULT_KEYBINDS };
+        syncKeybindsUI();
+        pushRustConfig();
+        const res = await apiPost("/settings", { reset_keybinds: true });
+        if (res && res.settings) curNotchSettings = res.settings;
+        const m = document.getElementById("kb-status-msg");
+        if (m) { m.textContent = "Defaults restored"; setTimeout(() => (m.textContent = ""), 1600); }
+      };
+    }
+    window.addEventListener("keydown", (e) => {
+      if (!recordingKbKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        cancelKeybindCapture();
+        return;
+      }
+      if (e.key === "Backspace" || e.key === "Delete") {
+        const targetKey = recordingKbKey;
+        recordingKbKey = null;
+        saveKeybindPatch({ [targetKey]: "Disabled" });
+        return;
+      }
+      const combo = normalizeDomKeyEvent(e);
+      if (combo) {
+        const targetKey = recordingKbKey;
+        recordingKbKey = null;
+        saveKeybindPatch({ [targetKey]: combo });
+      }
+    }, true);
+
+    // Tab 3: Updates Manager
+    const setUpdFeedback = (text, cls = "") => {
+      const m = document.getElementById("set-upd-msg");
+      if (!m) return;
+      if (!text) {
+        m.classList.add("hidden");
+        m.textContent = "";
+        return;
+      }
+      m.textContent = text;
+      m.className = `upd-feedback${cls ? ` ${cls}` : ""}`;
+    };
+    const setCheckBtn = document.getElementById("btn-set-check");
+    if (setCheckBtn) {
+      setCheckBtn.onclick = async () => {
+        setUpdFeedback("Checking GitHub Releases...");
+        await loadUpdateInfo(true);
+        if (lastUpdateInfo && lastUpdateInfo.update_available) {
+          setUpdFeedback(`Update ${lastUpdateInfo.latest_version} is ready to install!`, "");
+        } else if (lastUpdateInfo && lastUpdateInfo.error) {
+          setUpdFeedback(`Check failed: ${lastUpdateInfo.error}`, "warn");
+        } else {
+          setUpdFeedback("You're on the latest version.", "ok");
+          setTimeout(() => setUpdFeedback(""), 3000);
         }
       };
     }
+    const setUpdBtn = document.getElementById("btn-set-upd");
+    if (setUpdBtn) {
+      setUpdBtn.onclick = async () => {
+        setUpdFeedback("Downloading & applying update...");
+        const res = await apiPost("/check-updates", { force: true });
+        if (res && res.info) renderUpdateInfo(res.info);
+        if (res && (res.binary || res.source)) {
+          setUpdFeedback("Update installed! Hot-reloading Notch...", "ok");
+        } else if (res && res.skipped) {
+          setUpdFeedback("Skipped: local dirty dev repo detected.", "warn");
+        } else {
+          setUpdFeedback("Already up to date.", "ok");
+          setTimeout(() => setUpdFeedback(""), 3200);
+        }
+      };
+    }
+    const updGhBtn = document.getElementById("btn-upd-github");
+    if (updGhBtn) {
+      updGhBtn.onclick = () => {
+        const url = (lastUpdateInfo && lastUpdateInfo.release_url)
+          || "https://github.com/ayanzaman1818-cell/The-J.A.R.V.I.S-Notch/releases/latest";
+        apiPost("/open-url", { url });
+      };
+    }
+    document.querySelectorAll("#upd-interval-chips .cust-chip").forEach((b) => {
+      b.onclick = async () => {
+        const iv = Number(b.dataset.iv);
+        curPrefs.update_interval_sec = iv;
+        syncUpdateIntervalUI();
+        const res = await apiPost("/settings", { update_interval_sec: iv });
+        if (res && res.settings) curNotchSettings = res.settings;
+      };
+    });
+
     document.getElementById("btn-td-more").onclick = () => {
       stopChimeLoop();
       apiPost("/timer-start", { seconds: 60, label: "Extra Minute" });
@@ -2867,6 +3602,7 @@
   // ================= BOOT =================
   injectStaticIcons();
   bindEvents();
+  applyCustomization(curPrefs.customization);
   document.addEventListener("click", () => {
     const ap = document.getElementById("audio-popover");
     if (ap) ap.classList.add("hidden");
@@ -2875,12 +3611,15 @@
   updateIslandSVG(curW, curH);
   syncVisibleLayers(true);
   ipc({ cmd: "bounds", w: curW, h: curH, expanded: false, pinned: false });
+  pushRustConfig();
   pollBackend();
   setInterval(pollBackend, 300);
   setInterval(updateCalendarClock, 15000);
   requestAnimationFrame(animLoop);
 
-  // Non-intrusive state preview hook for automated visual QA & desktop testing
+  // Non-intrusive state preview hooks for automated visual QA & desktop testing
+  window.__jarvisSelectSettingsTab = selectSettingsTab;
+  window.__jarvisRenderUpdateInfo = renderUpdateInfo;
   window.__jarvisPreviewState = (nextState, mockPatch = null) => {
     if (mockPatch && typeof mockPatch === "object") {
       be = { ...(be || {}), ...mockPatch };
