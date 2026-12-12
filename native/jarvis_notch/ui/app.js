@@ -142,7 +142,7 @@
     show_ambient_clock: true,
     show_album_glow: true,
     fullscreen_hide: true,
-    auto_hide_idle: false,
+    auto_hide_idle: true,
     sound_effects: true,
     focus_minutes: 25,
   };
@@ -199,10 +199,10 @@
   }
 
   // ================= STATE =================
-  let state = "idle";
-  let curW = 196, curH = 30;
+  let state = "tucked";
+  let curW = 64, curH = 0;
   let velW = 0, velH = 0;
-  let targetW = 196, targetH = 30;
+  let targetW = 64, targetH = 0;
   let lastAnimTs = performance.now();
   let lastDashboardKey = "";
   let pinned = false;

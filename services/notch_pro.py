@@ -150,7 +150,7 @@ DEFAULT_CUSTOMIZATION: dict[str, Any] = {
     "show_ambient_clock": True,
     "show_album_glow": True,
     "fullscreen_hide": True,
-    "auto_hide_idle": False,
+    "auto_hide_idle": True,
     "sound_effects": True,
     "focus_minutes": 25,
 }
