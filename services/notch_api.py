@@ -37,6 +37,7 @@ from tools.base import ToolContext
 log = logging.getLogger("jarvis.notch_api")
 
 _MODEL_CYCLE: list[tuple[str, str]] = [
+    ("lmstudio:jarvis-qwen3-4b", "JARVIS Qwen3 4B (Custom)"),
     ("lmstudio:jarvis-qwen-7b", "JARVIS Qwen 7B (Custom)"),
     ("lmstudio:auto", "LM Studio (Active Model)"),
     ("gemma-4-26b-a4b-it", "Gemma 4 26B"),
